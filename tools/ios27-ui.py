@@ -61,6 +61,8 @@ def main():
     parser.add_argument('--audio', action='store_true', help='enable experimental simulator playback in the Android preview')
     parser.add_argument('--metal', action='store_true', help='enable Metal GPU rendering via mtlvk on Android Vulkan')
     parser.add_argument('--simshim', action='store_true', help='inject libsimshim.dylib for sandbox/power/Metal/FileProvider interposing')
+    parser.add_argument('--openurl', action='store_true', help='enable in-guest openurl helper for URL/app launching via data/tmp/x86sim-openurl')
+    parser.add_argument('--fpsim2host', action='store_true', help='enable FileProvider sim2host helper for Files app')
     parser.add_argument('--full', action='store_true', help='enable the full native iOS 27 stack (Metal GPU, network, audio, keyboard, all system services)')
     parser.add_argument('--trace', action='store_true', help='capture native app faults')
     parser.add_argument('--snapshot-seconds', type=int, help='capture a guest thread snapshot at this time, implies --trace')
@@ -123,8 +125,12 @@ def main():
             options.append('--metal')
         if args.simshim:
             options.append('--simshim')
+        if args.fpsim2host or args.full:
+            options.append('--fpsim2host')
+        if args.openurl or args.full:
+            options.append('--openurl')
         if args.full:
-            options.extend(['--fpsim2host', '--openurl', '--on-demand-extra'])
+            options.append('--on-demand-extra')
         if args.system and (kit / 'guest-runtime-paths-device.json').is_file():
             options.append('--runtime-paths')
         if (kit / 'guest-control-catalog.dylib-build.json').is_file():

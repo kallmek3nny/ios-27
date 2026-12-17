@@ -855,6 +855,8 @@ try:
                     bootstrap['Bootstrap'][key]['IOS27_STDERR_PROGS'] = os.environ['IOS27_STDERR_PROGS']
                 if os.environ.get('IOS27_EXTDIAG'):
                     bootstrap['Bootstrap'][key]['IOS27_EXTDIAG'] = os.environ['IOS27_EXTDIAG']
+                if os.environ.get('IOS27_SIGUSR2_BT'):
+                    bootstrap['Bootstrap'][key]['IOS27_SIGUSR2_BT'] = os.environ['IOS27_SIGUSR2_BT']
         syslog_args.extend(['--sim-env', 'IOS_SIMULATOR_SYSLOG_SOCKET=' + socket_view])
     if text_input:
         name = 'ios27-text-input.dylib'

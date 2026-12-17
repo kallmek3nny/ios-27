@@ -16,6 +16,7 @@ import threading
 import time
 
 from ios27_device import KIT, select_device
+from ios27_telemetry import telemetry_session
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--kit', type=Path, default=KIT)
@@ -321,8 +322,10 @@ try:
         command = shlex.join(['run-as', package, 'env', *environment, 'timeout', '-s', 'KILL', str(args.seconds + 6),
                               'sh', '-c', hold]) + ' </dev/null'
     ui_session = args.device_config.parent if device.get('job_directory') and not args.test_program else None
+    session_label = ui_session.name if ui_session else name
     resolver = dns_session(root, serial, package, base, name, args.seconds, record, ui_session) if args.dns else nullcontext()
-    with resolver, (root / (name + '.log')).open('w') as log:
+    telemetry = telemetry_session(root, serial, session_label, interval_s=15.0, record=record) if not args.test_program else nullcontext()
+    with resolver, telemetry, (root / (name + '.log')).open('w') as log:
         adb_command = ['adb', '-s', serial, 'shell', command]
         if not args.preview_on_frame:
             print(f'Starting {name} for up to {args.seconds} seconds', flush=True)

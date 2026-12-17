@@ -146,5 +146,68 @@ class TestSyncPhoneHelpers(unittest.TestCase):
             self.assertEqual(len(sync.sha256_file(sample)), 64)
 
 
+class TestBatteryCpuTelemetry(unittest.TestCase):
+    def test_parse_summarize_and_markdown_index(self):
+        tel = load_module('ios27_telemetry_testmod', 'ios27_telemetry.py')
+        raw = (
+            'Current Battery Service state:\n'
+            '  AC powered: false\n'
+            '  USB powered: true\n'
+            '  Max charging current: 0\n'
+            '  Max charging voltage: 0\n'
+            '  status: 2\n'
+            '  health: 2\n'
+            '  level: 48\n'
+            '  voltage: 3857\n'
+            '  temperature: 396\n'
+            '  current now: -450000\n'
+            '12-17 17:12:01  Sending ACTION_BATTERY_CHANGED: level:48, status:2, health:2, voltage:3857, temperature:396, current_avg:-420000\n'
+            '---LOAD---\n'
+            '8.25 9.10 10.05 4/8200 12345\n'
+            '---CPU---\n'
+            'cpu0 3072000 3072000\n'
+            'cpu6 2841600 3513600\n'
+            '---THERM---\n'
+            'cpu-1-0-1=62400\n'
+            'gpuss-0=51200\n'
+        )
+        s1 = tel.parse_sample(raw, session='got-check-12345678', elapsed_s=0.0, ts='2026-12-17T17:12:01')
+        self.assertEqual(s1['battery_pct'], 48)
+        self.assertEqual(s1['voltage_mv'], 3857)
+        self.assertAlmostEqual(s1['temp_c'], 39.6)
+        self.assertAlmostEqual(s1['current_ma'], -450.0)
+        self.assertEqual(s1['plug'], 'usb')
+        self.assertEqual(s1['cpu0_mhz'], 3072)
+        self.assertEqual(s1['cpu6_mhz'], 2841)
+        self.assertAlmostEqual(s1['soc_cpu_temp_c'], 62.4)
+        self.assertAlmostEqual(s1['soc_gpu_temp_c'], 51.2)
+
+        s2 = dict(s1, elapsed_s=120.0, battery_pct=46, temp_c=43.2, current_ma=-820.0, load_1m=14.5, ts='2026-12-17T17:14:01')
+        summary = tel.summarize_samples([s1, s2], 'got-check-12345678')
+        self.assertEqual(summary['battery_delta_pct'], -2)
+        self.assertAlmostEqual(summary['temp_peak_c'], 43.2)
+        self.assertFalse(summary['thermal_cutoff'])
+        line = tel.format_summary_line(summary)
+        self.assertIn('48%->46% (-2%)', line)
+        self.assertIn('peak 43.2°C', line)
+
+        with tempfile.TemporaryDirectory() as td:
+            md = tel.update_index(Path(td), latest=s2, summary=summary)
+            text = md.read_text(encoding='utf-8')
+            self.assertIn('got-check-12345678', text)
+            self.assertIn('48% -> 46% (-2%)', text)
+            self.assertTrue((Path(td) / 'battery-cpu-latest.json').is_file())
+            self.assertTrue((Path(td) / 'battery-cpu-sessions.jsonl').is_file())
+
+
+class TestCtlModule(unittest.TestCase):
+    def test_ctl_imports_and_help_commands(self):
+        ctl = load_module('ios27_ctl_testmod', 'ios27-ctl.py')
+        self.assertTrue(callable(ctl.send_openurl_line))
+        self.assertTrue(callable(ctl.send_openurl_req))
+        self.assertTrue(callable(ctl.capture_png))
+        self.assertTrue(callable(ctl.send_text))
+
+
 if __name__ == '__main__':
     unittest.main()

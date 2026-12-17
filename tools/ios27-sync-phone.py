@@ -43,8 +43,8 @@ def runas(serial: str, package: str, script: str, timeout: int = 30, check: bool
     return run_adb(serial, 'shell', '-T', f'run-as {package} sh', input_text=script, check=check, timeout=timeout)
 
 
-def find_pending_sessions(kit: pathlib.Path) -> list[str]:
-    pending = []
+def find_pending_sessions(kit: pathlib.Path, serial: str | None = None, package: str = 'org.ios27.host') -> list[str]:
+    candidates: list[tuple[str, list[str]]] = []
     for d in sorted(kit.glob('got-check-????????')):
         if not d.is_dir():
             continue
@@ -53,8 +53,26 @@ def find_pending_sessions(kit: pathlib.Path) -> list[str]:
             continue
         # Only sessions that still have an unrecovered manifest or no pulled SpringBoard log
         if not (d / 'com.apple.SpringBoard.log').exists():
-            pending.append(d.name)
-    return pending
+            try:
+                manifest = json.loads(tf.read_text(encoding='utf-8'))
+            except Exception:
+                manifest = {}
+            paths = list(manifest.keys()) if isinstance(manifest, dict) else []
+            candidates.append((d.name, paths))
+    if not serial or not candidates:
+        return [name for name, _ in candidates]
+    # Check in one fast ADB call which sessions actually still have temporary files on device
+    check_lines = []
+    for name, paths in candidates:
+        if not paths:
+            continue
+        cond = ' || '.join(f'[ -e {shlex.quote(p)} ]' for p in paths[:6])
+        check_lines.append(f'if {cond}; then echo {shlex.quote(name)}; fi')
+    if not check_lines:
+        return []
+    r = runas(serial, package, '\n'.join(check_lines) + '\n', timeout=15, check=False)
+    active = {l.strip() for l in r.stdout.splitlines() if l.strip()}
+    return [name for name, _ in candidates if name in active]
 
 
 def stop_stray_processes(serial: str, package: str, dry_run: bool) -> None:
@@ -64,11 +82,11 @@ def stop_stray_processes(serial: str, package: str, dry_run: bool) -> None:
     run_adb(serial, 'shell', 'am', 'force-stop', package, check=False, timeout=15)
     stop_sh = r'''
 me=$$
-for p in /proc/[0-9]*; do
-    pid=${p##*/}
-    [ "$pid" = "$me" ] && continue
-    exe=$(readlink "$p/exe" 2>/dev/null) || continue
-    case "$exe" in *org.ios27.host*) kill -KILL "$pid" 2>/dev/null || true ;; esac
+for name in darlingserver mldr mtlvk android-mtlvk android-simulator-dns timeout; do
+    for pid in $(pidof "$name" 2>/dev/null); do
+        [ "$pid" = "$me" ] && continue
+        kill -KILL "$pid" 2>/dev/null || true
+    done
 done
 rm -f files/darling/tmp/mtlvk-*.sock
 '''
@@ -189,7 +207,7 @@ def main() -> None:
     stop_stray_processes(serial, args.package, args.dry_run)
 
     if not args.skip_recover:
-        sessions = args.recover if args.recover else find_pending_sessions(kit)
+        sessions = args.recover if args.recover else find_pending_sessions(kit, serial, args.package)
         if sessions:
             recover_sessions(kit, serial, sessions, args.dry_run)
 

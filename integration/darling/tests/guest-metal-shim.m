@@ -60,7 +60,21 @@ DYLD_INTERPOSE(ios27_xpc_enable_sim2host, xpc_connection_enable_sim2host_4sim)
 /* Route every process's per-process Metal simulator service lookup
  * ("com.apple.metal.simulator.<prog>") to the shared in-guest metalhostd
  * listener ("com.apple.metal.simulator"), giving WebKit.GPU, Maps, Widgets,
- * Posters, and all apps full Adreno 830 Vulkan Metal acceleration. */
+ * Posters, and all apps full Adreno 830 Vulkan Metal acceleration without
+ * launchd failed-lookup warnings. */
+extern kern_return_t bootstrap_look_up(mach_port_t bp, const char *service_name, mach_port_t *sp);
+
+static kern_return_t ios27_bootstrap_look_up(mach_port_t bp, const char *service_name, mach_port_t *sp) {
+    if (service_name && strncmp(service_name, "com.apple.metal.simulator.", 26) == 0) {
+        const char *prog = getprogname();
+        if (!prog || strcmp(prog, "metalhostd") != 0) {
+            service_name = "com.apple.metal.simulator";
+        }
+    }
+    return bootstrap_look_up(bp, service_name, sp);
+}
+DYLD_INTERPOSE(ios27_bootstrap_look_up, bootstrap_look_up)
+
 static xpc_connection_t ios27_xpc_create_mach_service(const char *name, dispatch_queue_t targetq, uint64_t flags) {
     if (name && !(flags & XPC_CONNECTION_MACH_SERVICE_LISTENER) &&
         strncmp(name, "com.apple.metal.simulator.", 26) == 0) {
@@ -310,9 +324,23 @@ static void shim_os_state_remove_handler(os_state_handle_t handle) {
 DYLD_INTERPOSE(shim_os_state_remove_handler, os_state_remove_handler)
 
 /* --------------------------------------------------------------------------
- * 5. ObjC exception logger (stderr)
+ * 5. Opt-in ObjC exception logger (stderr; gated behind IOS27_EXCEPTION_TRACE=1
+ *    so normal caught exceptions like Trial namespace misses in searchd and
+ *    FileProvider don't pay 32x dladdr() dyld-cache scans on every boot)
  * -------------------------------------------------------------------------- */
 extern void objc_exception_throw(id exception) __attribute__((noreturn));
+
+static int g_exception_trace = -1;
+
+static int ios27_exception_trace_enabled(void) {
+    int v = __atomic_load_n(&g_exception_trace, __ATOMIC_RELAXED);
+    if (v < 0) {
+        const char *env = getenv("IOS27_EXCEPTION_TRACE");
+        v = (env && env[0] == '1') ? 1 : 0;
+        __atomic_store_n(&g_exception_trace, v, __ATOMIC_RELAXED);
+    }
+    return v;
+}
 
 static void ios27_print_cfstring(const char *label, CFStringRef s) {
     char buf[1024] = "(null)";
@@ -326,27 +354,29 @@ static void ios27_print_cfstring(const char *label, CFStringRef s) {
 
 static void shim_objc_exception_throw(id exception) __attribute__((noreturn));
 static void shim_objc_exception_throw(id exception) {
-    CFStringRef (*msg)(id, SEL) = (CFStringRef (*)(id, SEL))objc_msgSend;
-    ios27_print_cfstring("name", msg(exception, sel_registerName("name")));
-    ios27_print_cfstring("reason", msg(exception, sel_registerName("reason")));
-    void *frames[32];
-    int n = backtrace(frames, 32);
-    for (int i = 0; i < n; i++) {
-        Dl_info info;
-        char line[512];
-        int len;
-        if (dladdr(frames[i], &info) && info.dli_fname) {
-            const char *base = strrchr(info.dli_fname, '/');
-            base = base ? base + 1 : info.dli_fname;
-            len = snprintf(line, sizeof(line), "ios27-shim:   %p %s+%#lx (%s+%#lx)\n",
-                           frames[i], base,
-                           (unsigned long)((const char *)frames[i] - (const char *)info.dli_fbase),
-                           info.dli_sname ? info.dli_sname : "?",
-                           info.dli_saddr ? (unsigned long)((const char *)frames[i] - (const char *)info.dli_saddr) : 0UL);
-        } else {
-            len = snprintf(line, sizeof(line), "ios27-shim:   %p\n", frames[i]);
+    if (ios27_exception_trace_enabled()) {
+        CFStringRef (*msg)(id, SEL) = (CFStringRef (*)(id, SEL))objc_msgSend;
+        ios27_print_cfstring("name", msg(exception, sel_registerName("name")));
+        ios27_print_cfstring("reason", msg(exception, sel_registerName("reason")));
+        void *frames[32];
+        int n = backtrace(frames, 32);
+        for (int i = 0; i < n; i++) {
+            Dl_info info;
+            char line[512];
+            int len;
+            if (dladdr(frames[i], &info) && info.dli_fname) {
+                const char *base = strrchr(info.dli_fname, '/');
+                base = base ? base + 1 : info.dli_fname;
+                len = snprintf(line, sizeof(line), "ios27-shim:   %p %s+%#lx (%s+%#lx)\n",
+                               frames[i], base,
+                               (unsigned long)((const char *)frames[i] - (const char *)info.dli_fbase),
+                               info.dli_sname ? info.dli_sname : "?",
+                               info.dli_saddr ? (unsigned long)((const char *)frames[i] - (const char *)info.dli_saddr) : 0UL);
+            } else {
+                len = snprintf(line, sizeof(line), "ios27-shim:   %p\n", frames[i]);
+            }
+            if (len > 0) (void)write(2, line, (size_t)len);
         }
-        if (len > 0) (void)write(2, line, (size_t)len);
     }
     objc_exception_throw(exception);
 }

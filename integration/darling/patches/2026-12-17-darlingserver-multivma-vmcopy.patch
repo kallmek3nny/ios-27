@@ -1,5 +1,5 @@
 diff --git a/duct-tape/src/memory.c b/duct-tape/src/memory.c
-index 5fbb90d..2e794b7 100644
+index 5fbb90d..215bfd5 100644
 --- a/duct-tape/src/memory.c
 +++ b/duct-tape/src/memory.c
 @@ -46,12 +46,19 @@ void* aligned_alloc(size_t alignment, size_t size);
@@ -191,17 +191,18 @@ index 5fbb90d..2e794b7 100644
  		if (region_info.protection & dtape_memory_protection_read) {
  			region_protection |= VM_PROT_READ;
  		}
-@@ -761,6 +852,39 @@ kern_return_t _mach_make_memory_entry(vm_map_t target_map, memory_object_size_t*
+@@ -761,6 +852,40 @@ kern_return_t _mach_make_memory_entry(vm_map_t target_map, memory_object_size_t*
  		if (region_info.protection & dtape_memory_protection_execute) {
  			region_protection |= VM_PROT_EXECUTE;
  		}
++		bool single_vma = true;
++		bool partial_shared_overlap = false;
 +		if (region_info.start_address + region_info.page_count * (page_mask + 1) < map_start + map_size) {
-+			if (!(permission & MAP_MEM_VM_COPY)) {
-+				// shared remapping across several host mappings is not supported
-+				return KERN_NOT_SUPPORTED;
-+			}
-+			// MAP_MEM_VM_COPY copies into a new memfd; walk all contiguous VMAs in [map_start, map_start + map_size)
-+			// and verify the entire range is mapped with compatible protections.
++			single_vma = false;
++			// Walk all contiguous VMAs in [map_start, map_start + map_size) and verify
++			// the entire range is mapped with compatible protections. For MAP_MEM_VM_COPY
++			// and multi-VMA MAP_MEM_VM_SHARE (e.g. WebKit SharedMemory::createVMShare over
++			// split heap/buffer pages), copy the contiguous bytes into a fresh memfd.
 +			uint64_t cur = region_info.start_address + region_info.page_count * (page_mask + 1);
 +			uint64_t end = map_start + map_size;
 +			while (cur < end) {
@@ -231,10 +232,11 @@ index 5fbb90d..2e794b7 100644
  		if (mask_protections) {
  			protections &= region_protection;
  		}
-@@ -769,30 +893,47 @@ kern_return_t _mach_make_memory_entry(vm_map_t target_map, memory_object_size_t*
+@@ -768,31 +893,47 @@ kern_return_t _mach_make_memory_entry(vm_map_t target_map, memory_object_size_t*
+ 			return KERN_PROTECTION_FAILURE;
  		}
  
- 		if (!(permission & MAP_MEM_VM_COPY)) {
+-		if (!(permission & MAP_MEM_VM_COPY)) {
 -			// a range that is already shared (by mach_vm_remap) is shared through its existing object
 -			dtape_map_shared_entry_t* existing[8];
 -			size_t existing_count;
@@ -253,6 +255,7 @@ index 5fbb90d..2e794b7 100644
 -					entry_offset = candidate->page_offset * (page_mask + 1) + (map_start - candidate->address);
 -				} else {
 -					kr = KERN_NOT_SUPPORTED;
++		if (!(permission & MAP_MEM_VM_COPY) && single_vma) {
 +			// First check by live Linux VMA inode: immune to stale VA entries after direct munmap/mmap.
 +			if (region_info.shared && !region_info.anon_shared && region_info.inode != 0) {
 +				descriptor = dtape_map_shared_descriptor_find_inode(region_info.inode);
@@ -289,19 +292,18 @@ index 5fbb90d..2e794b7 100644
 +						descriptor = candidate->descriptor;
 +						dtape_map_shared_descriptor_retain(descriptor);
 +						entry_offset = candidate->page_offset * (page_mask + 1) + (map_start - candidate->address);
++						break;
 +					} else {
-+						kr = KERN_NOT_SUPPORTED;
++						// Partially overlaps an earlier shared entry (e.g. adjacent heap slices);
++						// copy into a standalone memfd without disturbing the earlier shared range.
++						partial_shared_overlap = true;
 +					}
-+					break;
 +				}
 +				dtape_mutex_unlock(&target_map->shared_entry_lock);
-+				if (kr != KERN_SUCCESS) {
-+					return kr;
-+				}
  			}
  		}
  
-@@ -807,21 +948,20 @@ kern_return_t _mach_make_memory_entry(vm_map_t target_map, memory_object_size_t*
+@@ -807,21 +948,26 @@ kern_return_t _mach_make_memory_entry(vm_map_t target_map, memory_object_size_t*
  				goto out;
  			}
  
@@ -316,9 +318,15 @@ index 5fbb90d..2e794b7 100644
 -				//
 -				// A range that is already a shared host mapping (a file, or a mapping of another
 -				// named entry) keeps its mapping, and the entry gets a snapshot of its contents.
-+			if (!(permission & MAP_MEM_VM_COPY) && (!region_info.shared || region_info.anon_shared)) {
++			bool promote_in_place =
++			    !(permission & MAP_MEM_VM_COPY) &&
++			    single_vma &&
++			    !partial_shared_overlap &&
++			    (!region_info.shared || region_info.anon_shared) &&
++			    ((protections & VM_PROT_WRITE) || offset_in_page == 0);
++			if (promote_in_place) {
 +				// Replace private anonymous or anonymous MAP_SHARED (/dev/zero) pages with a shared memfd
-+				// so MTLBuffer / IOSurface shared memory stays live and visible across processes and mtlvk.
++				// so MTLBuffer / IOSurface / page-aligned SharedMemory stays live across processes and mtlvk.
  				if (dtape_hooks->task_map_file(target_map->dtape_task->context, descriptor->memfd, map_size / (page_mask + 1), dtape_linux_protection(region_protection), map_start, 0, dtape_memory_flag_fixed | dtape_memory_flag_overwrite) != map_start) {
  					kr = KERN_FAILURE;
  					goto out;
@@ -333,7 +341,7 @@ index 5fbb90d..2e794b7 100644
  			}
  		}
  	}
-@@ -946,7 +1086,7 @@ static uintptr_t dtape_task_map_pages(vm_map_t map, dtape_map_shared_descriptor_
+@@ -946,7 +1092,7 @@ static uintptr_t dtape_task_map_pages(vm_map_t map, dtape_map_shared_descriptor_
  };
  
  kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* address, mach_vm_size_t initial_size, mach_vm_offset_t mask, int flags, ipc_port_t port, vm_object_offset_t offset, boolean_t copy, vm_prot_t cur_protection, vm_prot_t max_protection, vm_inherit_t inheritance) {
@@ -342,7 +350,7 @@ index 5fbb90d..2e794b7 100644
  	const uint64_t page_mask = page_size - 1;
  	bool mask_cur_protection = (cur_protection & VM_PROT_IS_MASK) != 0;
  	bool mask_max_protection = (max_protection & VM_PROT_IS_MASK) != 0;
-@@ -982,10 +1122,6 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+@@ -982,10 +1128,6 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  
  		entry = (vm_named_entry_t)ip_get_kobject(port);
  
@@ -353,7 +361,7 @@ index 5fbb90d..2e794b7 100644
  
  		named_entry_lock(entry);
  		if (!entry->dtape_descriptor) {
-@@ -1022,11 +1158,45 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+@@ -1022,11 +1164,45 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  	uint64_t offset_in_page = object_offset & page_mask;
  	uint64_t page_count = (offset_in_page + initial_size + page_mask) / page_size;
  	uint64_t page_offset = object_offset / page_size;
@@ -400,7 +408,7 @@ index 5fbb90d..2e794b7 100644
  		if (flags & VM_FLAGS_OVERWRITE) {
  			memflags |= dtape_memory_flag_overwrite;
  		}
-@@ -1036,7 +1206,7 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+@@ -1036,7 +1212,7 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  		}
  	} else if ((mask | page_mask) == page_mask) {
  		// *address is only a hint for where to start looking
@@ -409,7 +417,7 @@ index 5fbb90d..2e794b7 100644
  		if (!mapped) {
  			kr = KERN_NO_SPACE;
  		}
-@@ -1053,7 +1223,7 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+@@ -1053,7 +1229,7 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  			uintptr_t reserved_end = reserved + reserved_pages * page_size;
  			uintptr_t mapped_end = aligned + page_count * page_size;
  
@@ -418,7 +426,7 @@ index 5fbb90d..2e794b7 100644
  			if (!mapped) {
  				kr = KERN_NO_SPACE;
  				dtape_hooks->task_free_pages(target_map->dtape_task->context, reserved, reserved_pages);
-@@ -1068,7 +1238,16 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+@@ -1068,7 +1244,16 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  		}
  	}
  
@@ -436,7 +444,7 @@ index 5fbb90d..2e794b7 100644
  	if (descriptor) {
  		dtape_map_shared_descriptor_release(descriptor);
  	}
-@@ -1166,8 +1345,63 @@ kern_return_t mach_vm_protect(vm_map_t map, mach_vm_offset_t start, mach_vm_size
+@@ -1166,8 +1351,63 @@ kern_return_t mach_vm_protect(vm_map_t map, mach_vm_offset_t start, mach_vm_size
  	return KERN_SUCCESS;
  };
  
@@ -501,7 +509,7 @@ index 5fbb90d..2e794b7 100644
  };
  
  kern_return_t mach_vm_read_list(vm_map_t map, mach_vm_read_entry_t data_list, natural_t count) {
-@@ -1196,7 +1430,7 @@ kern_return_t mach_vm_region(vm_map_t map, mach_vm_offset_t* address, mach_vm_si
+@@ -1196,7 +1436,7 @@ kern_return_t mach_vm_region(vm_map_t map, mach_vm_offset_t* address, mach_vm_si
  			}
  
  			*address = region_info.start_address;
@@ -510,7 +518,7 @@ index 5fbb90d..2e794b7 100644
  
  			if (flavor == VM_REGION_BASIC_INFO_64) {
  				vm_region_basic_info_64_t out = (vm_region_basic_info_64_t)info;
-@@ -1296,7 +1530,7 @@ kern_return_t mach_vm_region_recurse(vm_map_t map, mach_vm_address_t* address, m
+@@ -1296,7 +1536,7 @@ kern_return_t mach_vm_region_recurse(vm_map_t map, mach_vm_address_t* address, m
  	}
  
  	*address = region_info.start_address;
@@ -519,7 +527,7 @@ index 5fbb90d..2e794b7 100644
  
  	if (*infoCnt == VM_REGION_SUBMAP_SHORT_INFO_COUNT_64) {
  		vm_region_submap_info_64_t out = (vm_region_submap_info_64_t)info;
-@@ -1329,27 +1563,43 @@ out:
+@@ -1329,27 +1569,43 @@ out:
  	return kr;
  };
  
@@ -548,12 +556,12 @@ index 5fbb90d..2e794b7 100644
 +	size_t seg_cap = 0;
 +	vm_map_address_t target_addr = 0;
 +	bool target_reserved = false;
++
++	(void)mask;
++	(void)inheritance;
  
 -	uintptr_t end_memaddr = mach_vm_round_page(memory_address + size);
 -	uintptr_t start_memaddr = mach_vm_trunc_page(memory_address);
-+	(void)mask;
-+	(void)inheritance;
-+
 +	// Anonymous guest mmap and the file mapping hooks use host pages. The XNU
 +	// build can use a larger PAGE_MASK, moving the first byte of a remap and
 +	// replacing unrelated pages on both sides of the requested range.
@@ -576,7 +584,7 @@ index 5fbb90d..2e794b7 100644
  	}
  
  	if (region_info.protection & dtape_memory_protection_read) {
-@@ -1365,91 +1615,195 @@ static kern_return_t mach_vm_remap_external_shared(vm_map_t target_map, mach_vm_
+@@ -1365,91 +1621,195 @@ static kern_return_t mach_vm_remap_external_shared(vm_map_t target_map, mach_vm_
  		vm_prot |= VM_PROT_EXECUTE;
  	}
  
@@ -838,7 +846,7 @@ index 5fbb90d..2e794b7 100644
  	*max_protection = VM_PROT_ALL;
  	*cur_protection = vm_prot;
  	*address = target_addr;
-@@ -1459,28 +1813,10 @@ src_setup_done:
+@@ -1459,28 +1819,10 @@ src_setup_done:
  	}
  
  out:
@@ -870,7 +878,7 @@ index 5fbb90d..2e794b7 100644
  	return kr;
  };
  
-@@ -1654,7 +1990,9 @@ kern_return_t vm_map_page_query_internal(vm_map_t target_map, vm_map_offset_t of
+@@ -1654,7 +1996,9 @@ kern_return_t vm_map_page_query_internal(vm_map_t target_map, vm_map_offset_t of
  };
  
  kern_return_t vm_map_purgable_control(vm_map_t map, vm_map_offset_t address, vm_purgable_t control, int* state) {
@@ -881,7 +889,7 @@ index 5fbb90d..2e794b7 100644
  };
  
  kern_return_t vm_map_region(vm_map_t map, vm_map_offset_t* address, vm_map_size_t* size, vm_region_flavor_t flavor, vm_region_info_t info, mach_msg_type_number_t* count, mach_port_t* object_name) {
-@@ -2072,3 +2410,94 @@ convert_port_entry_to_map(
+@@ -2072,3 +2416,94 @@ convert_port_entry_to_map(
  }
  
  // </copied>
