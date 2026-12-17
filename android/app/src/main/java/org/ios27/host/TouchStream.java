@@ -27,6 +27,7 @@ final class TouchStream implements AutoCloseable {
         final Phase phase;
         final float x, y, secondX, secondY;
         final String edge;
+        final String rawCommand;
         Event(Phase phase, float x, float y, String edge) {
             this(phase, x, y, edge, -1, -1);
         }
@@ -37,13 +38,28 @@ final class TouchStream implements AutoCloseable {
                       "left".equals(edge) || "right".equals(edge))) throw new IllegalArgumentException("Invalid touch");
             this.phase = phase; this.x = x; this.y = y; this.edge = edge;
             this.secondX = secondX; this.secondY = secondY;
+            this.rawCommand = null;
+        }
+        private Event(String rawCommand) {
+            this.phase = null; this.x = 0; this.y = 0; this.edge = "none";
+            this.secondX = -1; this.secondY = -1;
+            this.rawCommand = rawCommand;
+        }
+        static Event button(String name, boolean down) {
+            if (!("volup".equals(name) || "voldown".equals(name) ||
+                  "home".equals(name) || "side".equals(name))) {
+                throw new IllegalArgumentException("Invalid button");
+            }
+            return new Event("button " + name + (down ? " down\n" : " up\n"));
         }
         static boolean valid(float x, float y) {
             return x >= 0 && x <= 1 && y >= 0 && y <= 1;
         }
         boolean paired() { return secondX >= 0; }
+        boolean isRaw() { return rawCommand != null; }
         Event as(Phase next) { return new Event(next, x, y, edge, secondX, secondY); }
         String command() {
+            if (rawCommand != null) return rawCommand;
             if (paired()) return String.format(Locale.ROOT, "touch2 %s %.6f %.6f %.6f %.6f\n",
                     phase.name().toLowerCase(Locale.ROOT), x, y, secondX, secondY);
             return String.format(Locale.ROOT, "touch %s %.6f %.6f %s\n",
@@ -94,24 +110,32 @@ final class TouchStream implements AutoCloseable {
         enqueue(new Event(phase, x, y, "none", secondX, secondY));
     }
 
+    void sendButton(String name, boolean down) {
+        enqueue(Event.button(name, down));
+    }
+
     private void enqueue(Event event) {
         Phase phase = event.phase;
         Session session;
         synchronized (this) {
             session = active;
             if (destroyed || session == null) return;
-            if (phase != Phase.DOWN && (!session.pressed || event.paired() != session.latest.paired())) return;
-            session.pressed = phase != Phase.UP;
-            session.latest = event;
-            if (phase == Phase.MOVE && !session.pending.isEmpty() && session.pending.peekLast().phase == Phase.MOVE)
-                session.pending.removeLast();
-            if (session.pending.size() == MAX_PENDING) {
-                // Discard obsolete gestures as a unit and reset the wire state.
-                // Dropping an arbitrary DOWN/UP can leave a finger held forever.
-                session.pending.clear();
-                session.pending.add(RESET);
-                if (session.pressed) session.pending.add(event.as(Phase.DOWN));
-            } else session.pending.add(event);
+            if (event.isRaw()) {
+                if (session.pending.size() < MAX_PENDING) session.pending.add(event);
+            } else {
+                if (phase != Phase.DOWN && (!session.pressed || event.paired() != session.latest.paired())) return;
+                session.pressed = phase != Phase.UP;
+                session.latest = event;
+                if (phase == Phase.MOVE && !session.pending.isEmpty() && session.pending.peekLast().phase == Phase.MOVE)
+                    session.pending.removeLast();
+                if (session.pending.size() == MAX_PENDING) {
+                    // Discard obsolete gestures as a unit and reset the wire state.
+                    // Dropping an arbitrary DOWN/UP can leave a finger held forever.
+                    session.pending.clear();
+                    session.pending.add(RESET);
+                    if (session.pressed) session.pending.add(event.as(Phase.DOWN));
+                } else session.pending.add(event);
+            }
         }
         schedule(session);
     }
@@ -160,6 +184,10 @@ final class TouchStream implements AutoCloseable {
                 synchronized (this) {
                     if (session.closed) return;
                     if (session.closing) continue;
+                }
+                if (event.isRaw()) {
+                    connection.send(event.command());
+                    continue;
                 }
                 if (event == RESET) event = session.wirePosition.as(Phase.UP);
                 if (event.phase == Phase.MOVE && !session.wireDown) event = event.as(Phase.DOWN);

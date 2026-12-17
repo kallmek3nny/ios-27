@@ -246,11 +246,33 @@ public final class TouchStreamTest {
         }
     }
 
+    private static void hardwareButtons() throws Exception {
+        Peer peer = new Peer(false);
+        try (Rig rig = new Rig(peer)) {
+            rig.stream.start();
+            rig.stream.sendButton("volup", true);
+            rig.stream.sendButton("volup", false);
+            rig.stream.sendButton("voldown", true);
+            rig.stream.sendButton("voldown", false);
+            rig.drained();
+            rig.stream.stop(); await(peer.closed);
+            List<String> commands = peer.commands();
+            check(commands.subList(2, 6).equals(List.of(
+                    "button volup down\n", "button volup up\n",
+                    "button voldown down\n", "button voldown up\n")),
+                    "volume button events delivered in order");
+            boolean rejected = false;
+            try { rig.stream.sendButton("invalid", true); }
+            catch (IllegalArgumentException ignored) { rejected = true; }
+            check(rejected, "unknown hardware button rejected");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Locale old = Locale.getDefault();
         try {
             Locale.setDefault(Locale.GERMANY);
-            moveBurst(); gestureOverflow(); pinch(); releaseOnStop(); stalledReleaseAndRestart();
+            moveBurst(); gestureOverflow(); pinch(); hardwareButtons(); releaseOnStop(); stalledReleaseAndRestart();
             stopDuringConnect(); reconnectMidGesture(); failedConnectDropsBacklog(); idleAndDestroy();
         } finally { Locale.setDefault(old); }
         System.out.println("Native touch transport: " + checks + " assertions passed");

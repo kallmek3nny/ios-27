@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.media.AudioManager;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.os.Build;
@@ -128,6 +129,18 @@ public final class NativeFrameActivity extends Activity {
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            boolean up = keyCode == KeyEvent.KEYCODE_VOLUME_UP;
+            if (input != null && event.getRepeatCount() == 0) {
+                input.sendButton(up ? "volup" : "voldown", true);
+            }
+            AudioManager am = getSystemService(AudioManager.class);
+            if (am != null) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
+            }
+            return true;
+        }
         if (keyCode == KeyEvent.KEYCODE_BACK && event.getRepeatCount() == 0) {
             long now = System.currentTimeMillis();
             if (now - lastBackPressMs > 2000L) {
@@ -139,6 +152,16 @@ public final class NativeFrameActivity extends Activity {
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (input != null) {
+                input.sendButton(keyCode == KeyEvent.KEYCODE_VOLUME_UP ? "volup" : "voldown", false);
+            }
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {

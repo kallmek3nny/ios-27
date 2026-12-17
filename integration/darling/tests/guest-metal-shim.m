@@ -24,6 +24,7 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -827,6 +828,65 @@ static void *shim_CFBundleGetFunctionPointerForName(CFBundleRef bundle, CFString
 }
 
 DYLD_INTERPOSE(shim_CFBundleGetFunctionPointerForName, CFBundleGetFunctionPointerForName);
+
+/* --------------------------------------------------------------------------
+ * 10b. "mobile" passwd fallback (eliminates CFPreferences/NSUserDefaults
+ *      "Could not resolve UID for user mobile" when RuntimeRoot has no /etc/passwd)
+ * -------------------------------------------------------------------------- */
+static struct passwd *shim_getpwnam(const char *name) {
+    struct passwd *pw = getpwnam(name);
+    if (!pw && name && strcmp(name, "mobile") == 0) {
+        static struct passwd g_mobile_pw;
+        static char g_mobile_dir[512];
+        static char g_mobile_name[] = "mobile";
+        static char g_mobile_passwd[] = "*";
+        static char g_mobile_gecos[] = "Mobile User";
+        static char g_mobile_shell[] = "/bin/sh";
+        const char *home = getenv("HOME");
+        if (!home || !*home) home = "/var/mobile";
+        snprintf(g_mobile_dir, sizeof(g_mobile_dir), "%s", home);
+        g_mobile_pw.pw_name = g_mobile_name;
+        g_mobile_pw.pw_passwd = g_mobile_passwd;
+        g_mobile_pw.pw_uid = getuid();
+        g_mobile_pw.pw_gid = getgid();
+        g_mobile_pw.pw_change = 0;
+        g_mobile_pw.pw_class = g_mobile_passwd + 1;
+        g_mobile_pw.pw_gecos = g_mobile_gecos;
+        g_mobile_pw.pw_dir = g_mobile_dir;
+        g_mobile_pw.pw_shell = g_mobile_shell;
+        g_mobile_pw.pw_expire = 0;
+        return &g_mobile_pw;
+    }
+    return pw;
+}
+DYLD_INTERPOSE(shim_getpwnam, getpwnam)
+
+static int shim_getpwnam_r(const char *name, struct passwd *pwd, char *buffer, size_t bufsize, struct passwd **result) {
+    int rc = getpwnam_r(name, pwd, buffer, bufsize, result);
+    if ((rc != 0 || (result && !*result)) && name && strcmp(name, "mobile") == 0 && pwd && result) {
+        const char *home = getenv("HOME");
+        if (!home || !*home) home = "/var/mobile";
+        size_t hlen = strlen(home) + 1;
+        size_t need = sizeof("mobile") + sizeof("*") + sizeof("Mobile User") + hlen + sizeof("/bin/sh");
+        if (!buffer || bufsize < need) {
+            *result = NULL;
+            return ERANGE;
+        }
+        char *p = buffer;
+        memset(pwd, 0, sizeof(*pwd));
+        memcpy(p, "mobile", sizeof("mobile")); pwd->pw_name = p; p += sizeof("mobile");
+        memcpy(p, "*", sizeof("*")); pwd->pw_passwd = p; pwd->pw_class = p + 1; p += sizeof("*");
+        memcpy(p, "Mobile User", sizeof("Mobile User")); pwd->pw_gecos = p; p += sizeof("Mobile User");
+        memcpy(p, home, hlen); pwd->pw_dir = p; p += hlen;
+        memcpy(p, "/bin/sh", sizeof("/bin/sh")); pwd->pw_shell = p;
+        pwd->pw_uid = getuid();
+        pwd->pw_gid = getgid();
+        *result = pwd;
+        return 0;
+    }
+    return rc;
+}
+DYLD_INTERPOSE(shim_getpwnam_r, getpwnam_r)
 
 static void ios27_maybe_redirect_stderr(void) {
     const char *base = getenv("SIMULATOR_SHARED_RESOURCES_DIRECTORY");
