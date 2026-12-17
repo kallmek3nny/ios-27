@@ -3,10 +3,13 @@ package org.ios27.host;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
@@ -20,6 +23,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -50,6 +54,7 @@ public final class NativeFrameActivity extends Activity {
     private String edge = "none";
     private volatile String lastMessage = "";
     private volatile long lastModified = -1;
+    private long lastBackPressMs;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -103,8 +108,37 @@ public final class NativeFrameActivity extends Activity {
         status.setPadding(pad, pad, pad, pad);
         status.setText("Waiting for a native simulator frame…");
         root.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        if (Build.VERSION.SDK_INT >= 29) {
+            // Exclude a 40dp strip along the lower-mid left/right edges from Android's
+            // system back gesture so iOS swipe-back gestures reach the guest cleanly.
+            root.addOnLayoutChangeListener((v, left, top, right, bottom, ol, ot, or_, ob) -> {
+                int w = right - left, h = bottom - top;
+                if (w <= 0 || h <= 0) return;
+                float density = getResources().getDisplayMetrics().density;
+                int edgeW = Math.round(40 * density);
+                int maxH = Math.min(h / 2, Math.round(200 * density));
+                int topY = Math.max(0, h - maxH - Math.round(48 * density));
+                v.setSystemGestureExclusionRects(Arrays.asList(
+                        new Rect(0, topY, edgeW, topY + maxH),
+                        new Rect(Math.max(0, w - edgeW), topY, w, topY + maxH)));
+            });
+        }
         setContentView(root);
         image.setOnTouchListener((view, event) -> touch(event));
+    }
+
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.getRepeatCount() == 0) {
+            long now = System.currentTimeMillis();
+            if (now - lastBackPressMs > 2000L) {
+                lastBackPressMs = now;
+                message("Press Back again to leave iOS 27 preview");
+                return true;
+            }
+            finish();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {

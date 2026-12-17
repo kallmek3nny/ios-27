@@ -745,12 +745,71 @@ static void ios27_extdiag_added(const struct mach_header *mh, intptr_t slide) {
 }
 
 /* --------------------------------------------------------------------------
- * 10. WebKit extension service initializer fallback
- *     WebContent/Networking/GPU extensions already link WebKit.framework/WebKit
- *     from the dyld shared cache, then look up *ServiceInitializer via
- *     CFBundleGetFunctionPointerForName() on a cache-only CFBundle. If CFBundle
- *     cannot locate the on-disk executable, resolve directly via dlsym().
+ * 10. Shared-cache path normalization & WebKit extension initializer fallback
+ *     dyld_sim's _dyld_shared_cache_contains_path() hardcodes
+ *     strstr(path, "simruntime/Contents/Resources/RuntimeRoot"), returning false
+ *     for every shared-cache framework/bundle under our staged ios27-runtime root
+ *     (especially the 24 Cryptexes/OS symlinks: WebKit, JavaScriptCore, WebCore,
+ *     MobileSafari, SafariServices, WebGPU, etc.). Interposing
+ *     _dyld_shared_cache_contains_path() and _dyld_shared_cache_real_path()
+ *     (without touching dlopen(), which relies on __builtin_return_address(0))
+ *     fixes CFBundle/NSBundle executable discovery OS-wide.
  * -------------------------------------------------------------------------- */
+extern bool _dyld_shared_cache_contains_path(const char *path);
+extern const char *_dyld_shared_cache_real_path(const char *path);
+
+static const char *ios27_strip_sim_root(const char *path) {
+    if (!path) return NULL;
+    const char *root = getenv("DYLD_ROOT_PATH");
+    if (!root || !*root) root = getenv("SIMULATOR_ROOT");
+    if (root && *root) {
+        size_t rlen = strlen(root);
+        if (strncmp(path, root, rlen) == 0 && path[rlen] == '/') {
+            return path + rlen;
+        }
+    }
+    const char *marker = strstr(path, "/ios27-runtime/");
+    if (marker) {
+        return marker + sizeof("/ios27-runtime") - 1;
+    }
+    return path;
+}
+
+static const char *ios27_strip_cryptex(const char *path) {
+    static const char cryptex[] = "/System/Cryptexes/OS";
+    if (path && strncmp(path, cryptex, sizeof(cryptex) - 1) == 0 && path[sizeof(cryptex) - 1] == '/') {
+        return path + sizeof(cryptex) - 1;
+    }
+    return NULL;
+}
+
+static bool shim_dyld_shared_cache_contains_path(const char *path) {
+    if (_dyld_shared_cache_contains_path(path)) return true;
+    const char *rel = ios27_strip_sim_root(path);
+    if (rel && rel != path && _dyld_shared_cache_contains_path(rel)) return true;
+    const char *unwrapped = ios27_strip_cryptex(rel ? rel : path);
+    if (unwrapped && _dyld_shared_cache_contains_path(unwrapped)) return true;
+    return false;
+}
+DYLD_INTERPOSE(shim_dyld_shared_cache_contains_path, _dyld_shared_cache_contains_path)
+
+static const char *shim_dyld_shared_cache_real_path(const char *path) {
+    const char *res = _dyld_shared_cache_real_path(path);
+    if (res) return res;
+    const char *rel = ios27_strip_sim_root(path);
+    if (rel && rel != path) {
+        res = _dyld_shared_cache_real_path(rel);
+        if (res) return res;
+    }
+    const char *unwrapped = ios27_strip_cryptex(rel ? rel : path);
+    if (unwrapped) {
+        res = _dyld_shared_cache_real_path(unwrapped);
+        if (res) return res;
+    }
+    return NULL;
+}
+DYLD_INTERPOSE(shim_dyld_shared_cache_real_path, _dyld_shared_cache_real_path)
+
 static void *shim_CFBundleGetFunctionPointerForName(CFBundleRef bundle, CFStringRef functionName) {
     void *fn = CFBundleGetFunctionPointerForName(bundle, functionName);
     if (!fn && functionName) {
