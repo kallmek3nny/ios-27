@@ -28,7 +28,10 @@ def fetch_pinned(root):
     destination.write_bytes(data)
     for patch in manifest['patches']:
         if patch['directory'] == 'src/external/libpthread':
-            subprocess.run(['git', '-C', str(root), 'apply', str(HERE.parent / patch['path'])],
+            subprocess.run(['git', '-C', str(root), 'apply',
+                            '--include=src/pthread.c',
+                            '--include=private/pthread/workgroup_private.h',
+                            str(HERE.parent / patch['path'])],
                            check=True, timeout=15)
     for relative in ('src/pthread.c', 'private/pthread/workgroup_private.h'):
         expected = manifest['files']['src/external/libpthread/' + relative]
