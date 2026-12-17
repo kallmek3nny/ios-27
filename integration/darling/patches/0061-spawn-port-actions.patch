@@ -1,0 +1,165 @@
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/posix_spawn.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/posix_spawn.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/posix_spawn.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/posix_spawn.c
+@@ -13,6 +13,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/process/execve.h>
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/conversion/dirent/getdirentries.h>
++#include <darling/emulation/conversion/duct_errno.h>
+ #include <darling/emulation/conversion/errno.h>
+ #include <darling/emulation/conversion/fcntl/open.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+@@ -41,6 +42,59 @@
+ 
+ #include <darlingserver/rpc.h>
+ 
++#include <string.h>
++#include <darling/emulation/conversion/network/duct.h>
++
++#define SPAWN_PORT_ACTION_LIMIT 64
++#define SPAWN_REGISTERED_PORT_LIMIT 3
++
++struct spawn_port_action {
++	int32_t type;
++	uint32_t mask;
++	uint32_t port;
++	int32_t behavior;
++	int32_t flavor;
++	int32_t which;
++};
++
++struct spawn_ports {
++	bool set_bootstrap;
++	uint32_t bootstrap;
++	uint32_t count;
++	uint32_t registered[SPAWN_REGISTERED_PORT_LIMIT];
++};
++
++static int parse_spawn_ports(const struct _posix_spawn_args_desc* desc, struct spawn_ports* ports)
++{
++	*ports = (struct spawn_ports){0};
++	if (!desc || !desc->port_actions_size) return 0;
++	const char* data = desc->pactp;
++	size_t size = desc->port_actions_size;
++	int32_t counts[2];
++	if (!data || size < sizeof(counts)) return -EINVAL;
++	memcpy(counts, data, sizeof(counts));
++	if (counts[1] < 0 || counts[1] > SPAWN_PORT_ACTION_LIMIT || counts[0] < counts[1] ||
++			(size_t)counts[1] > (size - sizeof(counts)) / sizeof(struct spawn_port_action)) return -EINVAL;
++	for (int i = 0; i < counts[1]; i++) {
++		struct spawn_port_action action;
++		memcpy(&action, data + sizeof(counts) + i * sizeof(action), sizeof(action));
++		if (action.type == 0 && action.which == 4 /* TASK_BOOTSTRAP_PORT */) {
++			ports->set_bootstrap = true;
++			ports->bootstrap = action.port;
++		} else if (action.type == 4 /* PSPA_REGISTERED_PORTS */) {
++			if (ports->count == SPAWN_REGISTERED_PORT_LIMIT) return -EINVAL;
++			ports->registered[ports->count++] = action.port;
++		}
++	}
++	return 0;
++}
++
++static int send_spawn_ports(int pid, const struct spawn_ports* ports)
++{
++	return errno_linux_to_bsd(dserver_rpc_spawn_ports(pid, ports->set_bootstrap, ports->bootstrap,
++		ports->count, ports->registered[0], ports->registered[1], ports->registered[2]));
++}
++
+ #ifndef _POSIX_SPAWN_DISABLE_ASLR
+ #define _POSIX_SPAWN_DISABLE_ASLR 0x0100
+ #endif
+@@ -55,6 +109,10 @@
+ 	int ret, my_pid;
+ 	int pipe[2] = { -1, -1 };
+ 	struct darling_spawn_handlers lifecycle;
++	int port_sync[2] = {-1, -1};
++	struct spawn_ports ports;
++	ret = parse_spawn_ports(desc, &ports);
++	if (ret < 0) return ret;
+ 	int policy, saved_policy = -1;
+ 	ret = darling_spawn_read_policy(desc ? desc->attrp : NULL, desc ? desc->attr_size : 0, &policy);
+ 	if (ret < 0) return ret;
+@@ -70,6 +128,15 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
++	if (ports.set_bootstrap || ports.count) {
++		ret = LINUX_SYSCALL(__NR_pipe2, port_sync, LINUX_O_CLOEXEC);
++		if (ret < 0) {
++			close_internal(pipe[0]);
++			close_internal(pipe[1]);
++			return errno_linux_to_bsd(ret);
++		}
++	}
++
+ 	// we don't want to call user atfork callbacks, but we *do* want to call most
+ 	// libsystem atfork callbacks to set up the environment for some of the calls we need
+ 	// to make for the setup (e.g. dup2() file actions take libkqueue's locks, which only
+@@ -83,6 +150,19 @@
+ 		// close the reading side
+ 		close_internal(pipe[0]);
+ 
++		if (port_sync[0] >= 0) {
++			close_internal(port_sync[1]);
++			char apply;
++			long got;
++			do got = LINUX_SYSCALL(__NR_read, port_sync[0], &apply, sizeof(apply));
++			while (got == -LINUX_EINTR);
++			close_internal(port_sync[0]);
++			if (got != sizeof(apply)) {
++				sys_exit(127);
++				__builtin_unreachable();
++			}
++		}
++
+ 		lifecycle.child();
+ 
+ no_fork:
+@@ -356,7 +436,13 @@
+ 			envp = new_envp;
+ 		}
+ 
++		bool setexec_ports = port_sync[0] == -1 && (ports.set_bootstrap || ports.count);
++		if (setexec_ports) {
++			ret = send_spawn_ports(0, &ports);
++			if (ret < 0) goto fail;
++		}
+ 		ret = sys_execve((char*) path, argvp, envp);
++		if (setexec_ports) dserver_rpc_spawn_ports(0, false, 0, 0, 0, 0, 0);
+ fail:
+ 		if (saved_policy >= 0) darling_dataless_policy_set(saved_policy);
+ 		if (desc && desc->attrp && desc->attrp->psa_flags & POSIX_SPAWN_SETEXEC)
+@@ -384,10 +470,32 @@
+ 
+ 		if (my_pid < 0)
+ 		{
++			close_internal(pipe[0]);
++			if (port_sync[0] >= 0) {
++				close_internal(port_sync[0]);
++				close_internal(port_sync[1]);
++			}
+ 			ret = my_pid;
+ 			goto out;
+ 		}
+ 
++		if (port_sync[0] >= 0) {
++			ret = send_spawn_ports(my_pid, &ports);
++			if (ret == 0) {
++				char apply = 1;
++				long sent;
++				do sent = LINUX_SYSCALL(__NR_write, port_sync[1], &apply, sizeof(apply));
++				while (sent == -LINUX_EINTR);
++				if (sent != sizeof(apply)) ret = sent < 0 ? errno_linux_to_bsd(sent) : -EIO;
++			}
++			close_internal(port_sync[0]);
++			close_internal(port_sync[1]);
++			if (ret < 0) {
++				close_internal(pipe[0]);
++				goto out;
++			}
++		}
++
+ 		if (pid != NULL)
+ 			*pid = my_pid;
+ 

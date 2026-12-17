@@ -24,9 +24,96 @@
 
 **Development status:** check [verified capability progress](docs/PROGRESS.md), [live main provenance](docs/repo-status.json), and [technical ceilings](docs/CEILINGS.md). The legacy [HANDOFF.md](HANDOFF.md) may describe older phases; verify against the latest merged main.
 
-**Target: official iOS user interface and apps running natively above Android, NOT an iOS-style launcher.** Liquid Glass/SpringBoard/Apple frameworks are not working yet. The feasibility of the complete target remains unknown.
+The [Android runtime host](docs/android-runtime-host.md) builds an installable
+APK (`org.ios27.host`) and runs real Apple iOS 27.0 (`24A434`) ARM64 simulator
+processes natively in unrooted userspace on a Samsung Galaxy S25+ (Snapdragon 8
+Elite / Adreno 830 Vulkan 1.4) via Darling + `mtlvk` (`metal2vulkan`). Build the
+host APK with `android/gradlew.bat -p android :app:assembleDebug` on Windows or
+`bash android/gradlew -p android :app:assembleDebug` on Linux.
+
+**Verified on Samsung Galaxy S25+ (`SM-S936U1`, unrooted Android userspace):**
+- Full `launchd_sim` + `backboardd` + `SpringBoard` + `PosterBoard` + `chronod` + `runningboardd` boot to the real iOS 27 Home Screen.
+- **Adreno 830 Vulkan Metal GPU acceleration** via `mtlvk` (lazy VRAM render-target promotion) + universal `com.apple.metal.simulator.*` routing (`metalhostd`).
+- **Live 3D Liquid Glass Mercury wallpaper** (`MercuryPosterExtension`), refractive Liquid Glass dock/Search pill, Dynamic Island, live `CalendarWidgetExtension`, Control Center, Settings, and MobileSafari/WebKit extension processes (`WebContent`, `Networking`, `GPU`).
+- **Native networking & DNS** via Android-safe `PF_ROUTE`, `Network.framework` socket options/ioctls (`SIOCGCONNINFO64`, `TCP_INFO`, `SIOCGIFFUNCTIONALTYPE`, LQM), and the Android DNS bridge (`A`, `AAAA`, and `HTTPS`/`SVCB` handling).
+- **60 FPS triple-buffered touch, keyboard, and audio** in `NativeFrameActivity` (`FrameRing`, `TouchStream`, `GuestKeyboard`, `GuestAudio`).
 
 Experimental ARM64 Darwin/iOS **userspace compatibility research** on Android/Linux, with the Samsung Galaxy S25+ as a target. This project does not install iOS, bypass Android verified boot, or alter the device boot chain.
+
+## Phase 27c: arm64e chained fixups
+
+`ios27_chained_parse_arm64e` and `ios27_chained_apply_signed` handle the
+`DYLD_CHAINED_PTR_ARM64E`, `_USERLAND` and `_USERLAND24` formats:
+authenticated rebases and binds are signed with this process's PAC keys,
+and hand-assembled arm64e code (`braaz`, `braa`, `autda`, `autdb`)
+authenticates them natively under the emulated lane. The fixture is
+synthetic because no available linker emits arm64e chained fixups. See
+[docs/phase27c-arm64e-chained-fixups.md](docs/phase27c-arm64e-chained-fixups.md).
+
+## Phase 27b: dyld shared cache reader (C)
+
+`ios27 cache-info <dyld_shared_cache_arm64> [--images N] [--validate-slide]`
+reads a modern split cache (main + `.NN` subcaches) read-only, and the
+library validates and applies slide info v2/v3/v5 to a private copy, signing
+arm64e auth rebases with the phase 27a PAC signer. It agrees with
+`tools/apple-cache-audit.py` on a shared fixture. `--map [--slide ADDR]` (phase 27d) maps the cache at its preferred
+addresses with `MAP_FIXED_NOREPLACE`, rebases in place, seals it without
+`PROT_EXEC`, verifies `/proc/self/maps` and releases it. Use `--image-info PATH`
+to locate an embedded Mach-O by install name, and `--image-deps PATH` to report
+its direct dependencies and exact cache matches. Add `--patch-info`
+to validate the v4 patch-table header and array spans and report their counts.
+`--validate-patches` also checks the records' array indices, export names
+and GOT offsets. Use `--patch-image PATH` to inspect counts for one image by
+its install name. `--resolve PATH SYMBOL` (phase 27e) looks a symbol up the way
+dyld would for a client of that image, through explicit and implicit
+re-exports, and prints the provider and unslid address. `--bind-image FILE
+[--slide ADDR]` (phase 27f) binds a standalone image's chained imports to
+cache addresses in a private copy; nothing is executed. Imports that land in
+the Simulator's zero-filled host libraries are reported as `host-placeholder`
+and refused (phase 27g). arm64e clients get their authenticated binds signed
+with this process's PAC keys, and `--bind-image FILE --map` also checks the
+bound addresses against the live mapping (phase 27h). Self, main-executable,
+flat and weak-lookup ordinals are bound too, searching the client and its
+direct dependencies (phase 27i). Thread-local imports bind to their provider's
+TLV descriptor; the TLV runtime itself is not implemented (phase 27j).
+`--map --load-client FILE` (phase 27k) loads the client next to the live cache
+with every fixup applied and no executable pages. `--census FILE` (phase 27l)
+classifies every import of a real-sized image; `tools/cache-import-census.py`
+compares it with the Python resolver on your Simulator inputs. Images past
+the old 256-import/256-fixup plan limit now bind and load through an uncapped
+chain walk (phase 27m). Host-placeholder imports can be bound to explicit
+replacements, such as the platform-memory bridge's routines;
+`--override-names` probes how much a list would cover (phase 27n).
+[Cache reader and patch-table inspection](docs/phase27b-dyld-shared-cache.md) ·
+[Native cache mapping](docs/phase27d-cache-mapping.md) ·
+[Cached export resolution](docs/phase27e-cache-exports.md) ·
+[Binding against the cache](docs/phase27f-cache-binding.md) ·
+[Host placeholders](docs/phase27g-host-placeholders.md) ·
+[Signed and live binding](docs/phase27h-signed-live-binding.md) ·
+[Special ordinals](docs/phase27i-special-ordinals.md) ·
+[TLV binds](docs/phase27j-tlv-binds.md) ·
+[Client load](docs/phase27k-client-load.md) ·
+[Import census](docs/phase27l-import-census.md) ·
+[Uncapped binding](docs/phase27m-uncapped-binding.md) ·
+[Placeholder overrides](docs/phase27n-placeholder-overrides.md)
+
+## Phase 27a: arm64e pointer authentication
+
+Genuine Clang 20 **arm64e** objects are linked with their
+`ARM64_RELOC_AUTHENTICATED_POINTER` slots signed by the running process's own
+PAC keys (`PACIA/PACIB/PACDA/PACDB`); the arm64e code then authenticates them
+natively and forged signatures fault. Passed under the emulated
+`-cpu max` lane; real PAC hardware CI and device runs are still pending.
+arm64e chained fixups and Apple-built arm64e binaries are not supported.
+See [docs/phase27a-arm64e-pac.md](docs/phase27a-arm64e-pac.md).
+
+## Emulated ARM64 lane for x86_64 developers
+
+`tools/qemu-arm64-ctest.sh` cross-builds for AArch64 Linux and runs CTest
+under qemu-user (`-cpu max`, emulated pointer authentication). It is a
+pre-push convenience, **not** ARM64 CI or device evidence; see
+[docs/qemu-arm64-lane.md](docs/qemu-arm64-lane.md) for the measured result
+and the seccomp/exec-dependent tests it must exclude.
 
 ## Device safety first
 
@@ -145,9 +232,41 @@ supervised child with a one-second deadline:
 ./build/ios27 run-contained ./build/phase15a-executable --unsafe
 ```
 
+The exec variant starts the trusted helper in a fresh address space:
+
+```sh
+./build/ios27 run-exec ./build/ios27-loader ./build/contained-phase19a-process --unsafe
+```
+
+Both commands require native ARM64 Linux and reviewed SDK-free fixtures.
+The helper path must name this project's own trusted `ios27-loader` build.
+Optional `--timeout-ms`, `--arg`, `--env` and `--apple` pairs after `--unsafe`
+configure the deadline and explicit guest startup vectors. See the
+[exec CLI example](docs/exec-guest-loader.md#api) for the full startup workload.
+
 See [contained native process execution](docs/contained-native-process.md)
 for the API, syscall restrictions, outcomes, and host requirements. The
 [exec guest loader](docs/exec-guest-loader.md) variant runs the same
 fixtures in a fresh address space instead of a fork.
+
+The separate [native service bridge](docs/native-service-bridge.md) helper
+connects an SDK-free compiler-produced Mach-O fixture to bounded virtual
+file, memory and Darwin-numbered userspace services:
+
+```sh
+./build/ios27 run-exec ./build/ios27-services-loader ./build/service-bridge-executable --unsafe
+```
+
+This uses an explicit research callback table, not Apple's libSystem ABI
+or Darwin syscall translation. The regular helper does not expose the table.
+
+The [named service shim](docs/named-service-shim.md) also lets a separately
+compiled four-argument client call fourteen declared Darwin-named functions with
+ordinary C buffers. The services helper binds a validated private data record;
+that client uses no fifth entry argument:
+
+```sh
+./build/ios27 run-exec ./build/ios27-services-loader ./build/service-shim-executable --unsafe
+```
 
 See [docs/architecture.md](docs/architecture.md) for design and limitations. Avoid running untrusted Mach-O code: execution is intended only for deliberately constructed local test fixtures. Child supervision contains faults and loops but does not provide an untrusted-code sandbox.

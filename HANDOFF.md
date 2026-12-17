@@ -1,10 +1,104 @@
 # ios-27 development handoff | phase 14 fallback complete -> phase 15
 
-**Updated:** 2026-10-27
+**Updated:** 2026-12-04 (Galaxy S25+ device test and diagnostic capture)
 **Repo:** https://github.com/kallmek3nny/ios-27
 **Last verified main after phase 14:** 520cec9f4d1b727dad779903e7f320ae8955060e
 **Phase 13:** [PR #22](https://github.com/kallmek3nny/ios-27/pull/22), merged as 3f3a12d2b15903d085076a5649cd27cdd9f43b6b.
 Exact frozen PR head aa14543c0f06675c87cf45dd0dc50f9a6d5043f3 passed **both Ubuntu 24.04 x86_64 and ARM64 CI** run 40390271857, with 14 CTest suites. Recheck current main and open PRs before coding.
+
+## Galaxy S25+ blockers and evidence (2026-12-04)
+
+The staged BANK-voucher build passed all 27 guest checks on the phone. That build is identified by the darlingserver SHA-256 beginning `7f1c7d87`. The results below supersede the older device status in this handoff. Patches 0034–0035 still need device verification.
+
+| Blocker | Device evidence | Next check |
+| --- | --- | --- |
+| Simulator daemons fail to create a file descriptor | `runningboardd` (PID 31523) and `backboardd` (PID 31525) both hit `SIGTRAP` at `libdispatch.dylib + 0x3a890`. The trap message is `BUG IN LIBDISPATCH: Failed to create fd`. | Correlate the saved native stacks with the full darlingserver log to identify the failed descriptor operation and its error. |
+| notifyd bootstrap check-in fails | The job log shows `bootstrap_check_in failed (141)`. launchd recorded exit code 1. | Match the notifyd job configuration and service registration to the corresponding launchd and darlingserver events. |
+| SpringBoard publishes no framebuffer | launchd spawned SpringBoard (PID 31522), and the trace captured it alive at eight seconds. The UI boot reached the 20-second controller deadline. The Android preview stayed on its waiting screen. The device had neither `framebuffer.ring` nor `framebuffer.bgra`, and the UI run emitted no guest exit record. | Use the saved SpringBoard snapshot to locate the blocked thread and correlate it with daemon failures. Verify frame publication and touch only after the simulator produces a frame. |
+| Android host trap check gets the wrong signal | Two tries reported signal 31 (`SIGSYS`) with launcher exit 5. The normal, deadline, and raw-syscall checks each passed twice. The initial deadline attempt stopped in the harness during app shutdown before a fresh run. | Inspect the bundled trap-mode instructions and determine where the observed signal originates. |
+
+The session picker passed opening, running, returning, and reopening its result. The OneOS add-on downloaded the compatibility kit over USB, verified its SHA-256, and opened the installed runtime. Kit installation, the patched OneOS carousel, and live frame/touch behavior remain unverified.
+
+[Device evidence ZIP](out/phone-qa-2026-12-04/device-evidence.zip) contains the full darlingserver logs, simulator job logs, dyld log, voucher output and exit record, Android fixture output, native trace, launchd log, and the smoke reports. The [capture manifest](out/phone-qa-2026-12-04/phone-diagnostics/manifest.json) records the 14 phone files verified against device SHA-256 and size, installed app versions, runtime binary hashes, and absent outputs.
+
+## Update 2026-12-03: patches 0033-0035 (BANK vouchers, server-abort fixes, lock initialization)
+
+Written and tested on a Linux host, **not yet deployed to the phone**. This covers next steps 1 to 4 below, except deployment.
+
+- `integration/darling/patches/0033-bank-voucher-manager.patch` (applies in `src/external/darlingserver` after 0032) adds `duct-tape/src/bank.c` and `bank_policy.h`. It registers a stateless BANK manager for key 3. `BANK_CREATE` returns XNU's persistent default task value. Send preprocessing, receive auto-redeem and redeem follow XNU's transitions, so originator PIDs carry across processes. It also compiles XNU's `ipc_pthread_priority.c` for key 4, with `_pthread_priority_normalize_for_ipc`. The `bank_get_bank_ledger_thread_group_and_persona` stub is replaced (success, `PERSONA_ID_NONE`). `source-patches.json` lists the patch and the hashes of all 8 files it touches.
+- Host evidence: the value-policy test passes 956,524 checks under ASan/UBSan (GCC and Clang). The in-process test (`tests/host/voucher_attr_test.c`, built in duct-tape's own XNU environment) passes 76 checks through XNU's voucher code, including libdispatch's exact recipe and message transfers through the real send and receive processing. The **unpatched** server fails that test at `BANK_CREATE` with `KERN_INVALID_ARGUMENT`, the same failure the phone showed. Rerun with `python3 integration/darling/tests/bank-voucher.py --fetch-pinned`; add `--source ... --darling ...` for the in-process test.
+- `integration/darling/dserver-host/CMakeLists.txt` builds darlingserver alone on a Linux PC in about 10 seconds. It needs only the darlingserver, bootstrap_cmds, xnu, libpthread and architecture submodules.
+- `tests/guest-voucher.c` now also checks the BANK recipe, originator and persona queries, a voucher round trip through a Mach message, and a PTHPRIORITY voucher. It compiles cleanly against Darling's SDK and has **not** run on the phone.
+- **Patch 0034** (applies after 0033) fixes 41 guest-triggerable server aborts. A development probe (`integration/darling/dserver-host/probe/`) found them in `task_policy_get` (every flavor), four `host_info` flavors and `host_statistics`/`host_statistics64` (load info, expired-task info, any unknown flavor). They now return XNU's answers or `KERN_INVALID_ARGUMENT`. The probe finds 0 aborts on x86-64 and on AArch64 under qemu. A new 215-check in-process test passes; the unpatched server aborts. Run everything with `python3 integration/darling/tests/dserver-inprocess.py --darling <darling> --arm64 --probe`.
+- **Patch 0035** (after 0034), from two independent reviews of 0033. `thread_set_mach_voucher` follows XNU instead of aborting. libmalloc's purgeable-memory controls and `task_purgable_info` stop aborting: memory is reported nonvolatile and never purged, after XNU's checks. Seven statically declared XNU locks that duct-tape never initialized are now initialized at load. A 94-check in-process test sends a voucher between two tasks through the real `mach_msg` trap. 0033 also gained the newer XNU BANK queries (actions 4 and 5) and now drops the bank attribute instead of failing for an unencodable pid.
+- **Verified here**: the whole stack 0001-0035 applies to pristine pinned sources and all 77 registered hashes match. All three in-process tests pass on x86-64, ASan/UBSan and AArch64 under qemu. The ios-27 project's own 63 CTest suites pass.
+- **Not done**: none of 0033-0035 has run on the phone. The planned stub audit of the remaining ~60 guest-reachable `dtape_stub_unsafe()` routines was stopped before it finished. My own reachability list is in SESSION-LOG.md. notifyd's `bootstrap_check_in failed (141)` was not investigated.
+
+To deploy (from the WSL tree, with patches 0001-0032 already applied):
+
+1. `python3 tools/darling-apply-patches.py --darling <darling>`. It finds that 0001-0032 are already applied, applies only 0033-0035 in order, then checks every source hash in `source-patches.json`. Tested here from a pristine pinned tree (all patches) and from the 0032 state (only the new ones).
+2. Rebuild with `build-app-runtime.sh`, write the update plan with the old and new darlingserver hashes, and deploy with `deploy-runtime-update.py`.
+3. `build-simulator-test.py guest-voucher`, `stage-guest-test.py guest-voucher-simulator`, then `run-simulator-boot.py --test-program /usr/libexec/ios27-guest-voucher-simulator --test-marker DARWIN_VOUCHER_OK`. Expect `bank=task,ipc pthpriority=ok`.
+4. Rerun the UI boot (step 5 below) and decode the next fault.
+
+## Native runtime status (2026-11-29)
+
+This section is current. Everything below it was written for phase 14 (2026-10-27) and predates the Darling-based runtime. Where the two disagree, this section wins; in particular, on-device runs now exist.
+
+**SpringBoard does not run yet.** Apple's `launchd_sim` boots on the phone and spawns SpringBoard, backboardd, runningboardd, notifyd and iosurfaced. runningboardd, backboardd and SpringBoard then die with SIGTRAP inside libdispatch, and notifyd exits with code 1. No frame has been rendered. The cause of the SIGTRAP is known. The fix is not written, and no Darling source was changed on 2026-11-29.
+
+### Where the work lives
+
+- **Path to SpringBoard:** the Darling-based runtime in `integration/darling`, run on the phone as `run-as org.ios27.host`. The phase 27 C binder/census work only loads non-executable memory and is not on this path.
+- **Git repo:** `<repo-root>` (branch `codex/cpu-limit-expiry`, HEAD `d7eafea`). It holds `out\native-runtime-2026-11-15\` with every staging/boot script and per-run log, plus `android\local.properties` and the built debug APK.
+- **Milestone copy:** `<milestone-root>`. Not a git repo, has the phase 27b-27n files, has no `out\`. `integration\darling\source-patches.json` and `tools\darling-android.py` are identical in both trees.
+- **WSL distro `Ubuntu`:**
+  - Darling source: `/var/tmp/ios27-darling-native.s5Pocg` (patches 0001-0032 applied as uncommitted changes)
+  - Build: `/var/tmp/ios27-darling-android-v5`
+  - Newest stage: `/var/tmp/ios27-darling-stage.gfv16dyu`
+  - Runtime tar: `/var/tmp/ios27-runtime-transfer.zl6nqsue/runtime.tar.gz`
+  - Extracted runtime: `/var/tmp/ios27-runtime-24A434.5vaKeW`
+  - Shims: `/var/tmp/ios27-simulator-native-shims-v2`
+
+### Phone state (SM-S936U1, serial `<redacted-device-serial>`)
+
+- `org.ios27.host` had been uninstalled, which wiped its private storage. It was reinstalled on 2026-11-29 from the repo's 11/15 debug APK and got the same UID (10033).
+- Re-staged under `files/`: `darling`, `ios27-runtime` (19 GB, 7 hashes verified), `ios27-shims-v2`, `ios27-device-ui`. Helpers and `bin/native-trace` are staged too.
+- The installed darlingserver is the `namespace-tid` build (`f438f56a...`). 11/29 was its first run on the device and it behaved the same as the old one.
+- About 9.6 GB free on `/data` (98% used). `files/darling/pfx`, `pfx-debug-44b1b1be` and `pfx-sim-99f3a95b` are leftover prefixes and can be deleted for space.
+- No runtime processes are left running.
+- `/data/local/tmp` holds unrelated boot images and KernelSU files. Leave them alone.
+
+### Verified on 2026-11-29
+
+- `debug-app-boot.py --custom-init --runner-v2 --guest-uid 501 --guest-gid 20 --trace` prints `DARWIN_GUEST_STARTUP_OK`.
+- `boot-darling-app.py` installs the core correctly, but its stock-init guest check fails with "Timed out waiting for shellspawn in container". The same path failed in the old records, and the simulator boot does not use it.
+- UI boot `pfx-sim-99f3a95b` reproduces the 11/15 result exactly: service port sent, five jobs spawned, notifyd `exit(1)`, three SIGTRAPs.
+
+### Cause of the SIGTRAP
+
+- The trap is `brk #1` at libdispatch + `0x3af3c`, message "BUG IN CLIENT OF LIBDISPATCH: Could not create task mach voucher".
+- libdispatch calls `host_create_mach_voucher` with a recipe for key 3 (`MACH_VOUCHER_ATTR_KEY_BANK`), command 610 (`MACH_VOUCHER_ATTR_BANK_CREATE`).
+- darlingserver's duct-tape layer registers only the user-data voucher manager (`user_data_attr_manager_init` in `duct-tape/src/init.c`), so the call returns `KERN_INVALID_ARGUMENT`.
+- XNU's `osfmk/bank/bank.c` and `osfmk/voucher/ipc_pthread_priority.c` are in the tree but not compiled. `bank.c` needs ledgers, personas and thread groups, so it cannot simply be added to the build.
+- The 11/15 voucher patches only wired Mach traps 70 and 72, and `guest-voucher.c` only tests the user-data key.
+- notifyd's failure is separate: `bootstrap_check_in failed (141)`. Not investigated.
+
+### Next steps
+
+1. Write a minimal bank manager in `src/external/darlingserver/duct-tape/src` and register it for key 3 in `dtape_init`. `BANK_CREATE` should return the persistent default task value, as XNU does. Replace the `bank_get_bank_ledger_thread_group_and_persona` stub in `stubs.c` (called from `ipc_kmsg.c`) with one that returns success and persona 0.
+2. Add `ipc_pthread_priority.c` to `duct-tape/CMakeLists.txt` and call `ipc_pthread_priority_init`. It needs `_pthread_priority_normalize_for_ipc`, which has no definition in duct-tape yet.
+3. Extend `integration/darling/tests/guest-voucher.c` with the BANK recipe, then run `build-simulator-test.py guest-voucher`, `stage-guest-test.py guest-voucher-simulator`, and `run-simulator-boot.py --test-program /usr/libexec/ios27-guest-voucher-simulator --test-marker DARWIN_VOUCHER_OK`.
+4. Record the change as patch 0033 and update the hashes in `source-patches.json`; `darling-android.py` refuses unlisted source changes. Rebuild with `build-app-runtime.sh`, write an update plan JSON with old and new hashes, and deploy with `deploy-runtime-update.py`.
+5. Rerun the UI boot: `python run-simulator-boot.py --device-config simulator-device-ui.json --guest-uid 10033 --guest-gid 10033 --trace --snapshot-seconds 8 --seconds 20`. Decode faults with `inspect-native-fault.py <log> --pid <pid>`.
+6. Once SpringBoard stays up, check `framebuffer.ring` / `framebuffer.bgra` under the UI device's `data` directory. `docs/android-runtime-host.md` says `NativeFrameActivity` reads `files/ios27-device-min`, so check which device directory the app actually reads.
+
+### Script notes
+
+- All scripts are in `out\native-runtime-2026-11-15\` of the git repo and hardcode the serial and package.
+- Added on 11/29: `restage-ui-device.py` (re-uploads the prepared UI device after a reinstall) and `disasm-cache.py <hex address> [count] [--string]` (disassembles or dumps the simulator shared cache).
+- `prepare-minimal-simulator.py` and `prepare-ui-device.py` fail if their local output directory exists; use `restage-ui-device.py` instead.
+- Run WSL commands from a script file; PowerShell mangles inline bash. Give every command a timeout.
 
 ## Non-negotiable goal and current reality
 

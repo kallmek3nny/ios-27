@@ -87,36 +87,21 @@ static int is_import(uint32_t cmd) {
            cmd == LC_LAZY_LOAD_DYLIB;
 }
 
-int ios27_inventory_parse(const uint8_t *input, size_t size,
-                          ios27_inventory *out,
-                          char *error, size_t error_size) {
-    ios27_macho_info info;
-    size_t off, len, cursor, end;
-    unsigned fat;
-    const uint8_t *data;
-    if (!input || !out) return fail(error, error_size, "null inventory input");
-    memset(out, 0, sizeof(*out));
-    if (select_slice(input, size, &off, &len, &fat, error, error_size))
-        return -1;
-    data = input + off;
-    if (ios27_macho_parse(data, len, &info, error, error_size))
-        return -1;
-    out->slice_offset = off;
-    out->slice_size = len;
-    out->is_fat = fat;
-    out->cputype = info.cputype;
-    out->cpusubtype = info.cpusubtype;
-    out->filetype = info.filetype;
-    out->platform = info.platform;
-    out->minos = info.minos;
-    out->sdk = info.sdk;
-    out->is_arm64e = ((info.cpusubtype & 0x00ffffffu) == CPU_SUBTYPE_ARM64E);
-    out->needs_dyld = info.needs_dyld;
-    out->encrypted = info.encrypted;
-    out->has_fixups = info.has_fixups;
-    out->has_main = info.has_main;
-    cursor = 32u;
-    end = cursor + (size_t)rd_le32(data + 20u);
+static int collect_inventory(const uint8_t *data, const ios27_macho_info *info,
+                             ios27_inventory *out, char *error, size_t error_size) {
+    size_t cursor = 32u;
+    const size_t end = cursor + (size_t)rd_le32(data + 20u);
+    out->cputype = info->cputype;
+    out->cpusubtype = info->cpusubtype;
+    out->filetype = info->filetype;
+    out->platform = info->platform;
+    out->minos = info->minos;
+    out->sdk = info->sdk;
+    out->is_arm64e = ((info->cpusubtype & 0x00ffffffu) == CPU_SUBTYPE_ARM64E);
+    out->needs_dyld = info->needs_dyld;
+    out->encrypted = info->encrypted;
+    out->has_fixups = info->has_fixups;
+    out->has_main = info->has_main;
     while (cursor < end) {
         uint32_t cmd = rd_le32(data + cursor);
         uint32_t cmdsize = rd_le32(data + cursor + 4u);
@@ -163,6 +148,35 @@ int ios27_inventory_parse(const uint8_t *input, size_t size,
     }
     if (error && error_size) error[0] = '\0';
     return 0;
+}
+
+int ios27_inventory_parse(const uint8_t *input, size_t size,
+                          ios27_inventory *out,
+                          char *error, size_t error_size) {
+    ios27_macho_info info;
+    size_t off, len;
+    unsigned fat;
+    if (!input || !out) return fail(error, error_size, "null inventory input");
+    memset(out, 0, sizeof(*out));
+    if (select_slice(input, size, &off, &len, &fat, error, error_size) ||
+        ios27_macho_parse(input + off, len, &info, error, error_size))
+        return -1;
+    out->slice_offset = off;
+    out->slice_size = len;
+    out->is_fat = fat;
+    return collect_inventory(input + off, &info, out, error, error_size);
+}
+
+int ios27_inventory_parse_commands(const uint8_t *input, size_t size,
+                                   ios27_inventory *out,
+                                   char *error, size_t error_size) {
+    ios27_macho_info info;
+    if (!input || !out) return fail(error, error_size, "null inventory input");
+    memset(out, 0, sizeof(*out));
+    if (ios27_macho_parse_commands(input, size, &info, error, error_size))
+        return -1;
+    out->slice_size = 32u + (size_t)rd_le32(input + 20u);
+    return collect_inventory(input, &info, out, error, error_size);
 }
 
 int ios27_inventory_native_ui_ready(const ios27_inventory *inv) {

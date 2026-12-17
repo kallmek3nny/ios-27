@@ -1,0 +1,48 @@
+--- a/src/thread.cpp
++++ b/src/thread.cpp
+@@ -197,12 +197,19 @@
+ {
+ 	_tid = -1;
+ 
+-	for (const auto& entry: std::filesystem::directory_iterator("/proc/" + std::to_string(process->id()) + "/task")) {
++	const auto taskPath = std::filesystem::path("/proc") / std::to_string(process->id()) / "task";
++#if defined(__ANDROID__)
++	bool hasNamespaceIDs = false;
++#endif
++	for (const auto& entry: std::filesystem::directory_iterator(taskPath)) {
+ 		std::ifstream statusFile(entry.path() / "status");
+ 		std::string line;
+ 
+ 		while (std::getline(statusFile, line)) {
+ 			if (line.substr(0, sizeof("NSpid") - 1) == "NSpid") {
++#if defined(__ANDROID__)
++				hasNamespaceIDs = true;
++#endif
+ 				auto pos = line.find_last_of('\t');
+ 				std::string id;
+ 
+@@ -225,11 +232,23 @@
+ 		}
+ 	}
+ 
++#if defined(__ANDROID__)
++	// Some Android kernels omit NSpid. In a shared PID namespace the caller's
++	// TID is also its host TID. Check that it belongs to the process identified
++	// by the RPC socket credentials before accepting it.
++	if (_tid == -1 && !hasNamespaceIDs && process->id() == process->nsid() && nsid > 0) {
++		std::error_code error;
++		if (std::filesystem::is_directory(taskPath / std::to_string(nsid), error)) {
++			_tid = nsid;
++		}
++	}
++#endif
++
+ 	// if we can't determine the thread id from procfs, try some other more costly methods.
+ 	if (_tid == -1) {
+ 		std::vector<pid_t> ids;
+ 		auto& registry = threadRegistry();
+-		for (const auto& entry: std::filesystem::directory_iterator("/proc/" + std::to_string(process->id()) + "/task")) {
++		for (const auto& entry: std::filesystem::directory_iterator(taskPath)) {
+ 			pid_t currentId = std::stoi(entry.path().filename().string());
+ 			// Skip threads that are already registered, as we're sure they're not the ones we want.
+ 			if (registry.lookupEntryByID(currentId).has_value()) {

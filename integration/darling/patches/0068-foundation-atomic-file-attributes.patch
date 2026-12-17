@@ -1,0 +1,117 @@
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/xattr/getattrlist_generic.c b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/xattr/getattrlist_generic.c
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/xattr/getattrlist_generic.c
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/xattr/getattrlist_generic.c
+@@ -22,16 +22,17 @@
+ 	0x00000008 | 0x00000200 | 0x00000400 | 0x00000800 | 0x00001000 | \
+ 	0x00008000 | 0x00010000 | 0x00020000 | 0x00040000 | \
+ 	0x00200000 | 0x02000000 | 0x08000000)
+-#define COMMON_LEGACY_SUPPORTED (ATTR_CMN_FNDRINFO | ATTR_CMN_OBJTAG | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE | ATTR_CMN_FULLPATH)
++#define COMMON_LEGACY_SUPPORTED (ATTR_CMN_FNDRINFO | ATTR_CMN_OBJTAG | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE | \
++	ATTR_CMN_ACCESSMASK | ATTR_CMN_FULLPATH)
+ #define ATTR_VOL_CAPABILITIES 0x00020000
+ #define ATTR_VOL_UUID 0x00040000
+ #define ATTR_VOL_ATTRIBUTES 0x40000000
+ #define ATTR_VOL_INFO 0x80000000
+ #define VOLUME_SUPPORTED (ATTR_VOL_CAPABILITIES | ATTR_VOL_UUID | ATTR_VOL_ATTRIBUTES | ATTR_VOL_INFO)
+-#define DIR_SUPPORTED (ATTR_DIR_ENTRYCOUNT)
+-#define DIR_SUPPORTED_ALL (DIR_SUPPORTED | 0x00000001 | 0x00000004)
+-#define FILE_SUPPORTED (ATTR_FILE_RSRCLENGTH)
+-#define FILE_SUPPORTED_ALL (FILE_SUPPORTED | 0x00000001 | 0x00000200 | \
++#define DIR_SUPPORTED (ATTR_DIR_ENTRYCOUNT | ATTR_DIR_LINKCOUNT)
++#define DIR_SUPPORTED_ALL (DIR_SUPPORTED | 0x00000004)
++#define FILE_SUPPORTED (ATTR_FILE_RSRCLENGTH | ATTR_FILE_LINKCOUNT)
++#define FILE_SUPPORTED_ALL (FILE_SUPPORTED | 0x00000200 | \
+ 	0x00000400)
+ #define FORK_SUPPORTED 0
+ #define EXTENDED_SUPPORTED (0x00000040)
+@@ -39,6 +40,9 @@
+ #define ATTR_CMN_NAME 0x00000001
+ #define ATTR_CMN_OBJTYPE 0x00000008
+ #define ATTR_CMN_FNDRINFO 0x4000
++#define ATTR_CMN_ACCESSMASK 0x00020000
++#define ATTR_DIR_LINKCOUNT 0x00000001
++#define ATTR_FILE_LINKCOUNT 0x00000001
+ #define ATTR_FILE_RSRCLENGTH 0x1000
+ #define ATTR_CMN_OBJTAG 0x00000010
+ #define ATTR_CMN_FULLPATH 0x08000000
+@@ -526,24 +530,16 @@
+ 	spaceNeeded += packed_width(packedVolume, volume_attr_widths);
+ 
+ 	if (!packInvalidAttributes && !returnSupportedAttributes) {
+-		if (alist->commonattr & ATTR_CMN_NAME) {
+-			spaceNeeded += 8;
++		// Legacy records omit the returned-attribute bitmap. Keep the fixed
++		// fields ahead of both strings, including the applicable link count.
++		spaceNeeded += packed_width(alist->commonattr, common_attr_widths);
++		spaceNeeded += packed_width(packedDir, dir_attr_widths);
++		spaceNeeded += packed_width(packedFile, file_attr_widths);
++		if (alist->commonattr & ATTR_CMN_NAME)
+ 			variableSize += (itemNameLength + 3) & ~((__SIZE_TYPE__)3);
+-		}
+-		if (alist->commonattr & ATTR_CMN_OBJTYPE) spaceNeeded += 4;
+-		if (alist->commonattr & ATTR_CMN_OBJTAG)
+-			spaceNeeded += sizeof(uint32_t); // fsobj_tag_t
+-		if (alist->commonattr & ATTR_CMN_FNDRINFO)
+-			spaceNeeded += 32;
+-		if (alist->commonattr & ATTR_CMN_FULLPATH) {
+-			spaceNeeded += 8;
++		if (alist->commonattr & ATTR_CMN_FULLPATH)
+ 			variableSize += (fullPathLength + 3) & ~((__SIZE_TYPE__)3);
+-		}
+ 		spaceNeeded += variableSize;
+-		if (packedDir & ATTR_DIR_ENTRYCOUNT)
+-			spaceNeeded += sizeof(uint32_t);
+-		if (packedFile & ATTR_FILE_RSRCLENGTH)
+-			spaceNeeded += sizeof(int64_t);
+ 	}
+ 
+ 	// Only a buffer too small for the length field is an error. A larger
+@@ -739,16 +735,6 @@
+ 		goto attributes_packed;
+ 	}
+ 
+-	if (returnSupportedAttributes) {
+-		uint32_t* returned = (uint32_t*)next;
+-		returned[0] = (alist->commonattr & COMMON_SUPPORTED) | ATTR_CMN_RETURNED_ATTRS;
+-		returned[1] = alist->volattr & VOLUME_SUPPORTED;
+-		returned[2] = alist->dirattr & DIR_SUPPORTED;
+-		returned[3] = alist->fileattr & FILE_SUPPORTED;
+-		returned[4] = alist->forkattr & FORK_SUPPORTED;
+-		next += sizeof(uint32_t) * ATTR_BIT_MAP_COUNT;
+-	}
+-
+ 	if (alist->commonattr & ATTR_CMN_OBJTAG) {
+ 		// pretend we're always on HFS
+ 		*((uint32_t*)next) = VT_HFS;
+@@ -767,6 +753,10 @@
+ 		if (rv < 0)
+ 			memset(next, 0, 32);
+ 		next += 32;
++	}
++	if (alist->commonattr & ATTR_CMN_ACCESSMASK) {
++		*((uint32_t*)next) = fileStat.st_mode;
++		next += sizeof(uint32_t);
+ 	}
+ 	if (alist->commonattr & ATTR_CMN_FULLPATH) {
+ 		((int32_t*)next)[0] = legacyVariable - next;
+@@ -789,11 +779,20 @@
+ 		attribute_pack_support((uint32_t*)next);
+ 		next += sizeof(uint32_t) * ATTR_BIT_MAP_COUNT * 2;
+ 	}
++	if (packedDir & ATTR_DIR_LINKCOUNT) {
++		// XNU uses one when the filesystem lacks a directory hard-link count.
++		*((uint32_t*)next) = 1;
++		next += sizeof(uint32_t);
++	}
+ 	if (packedDir & ATTR_DIR_ENTRYCOUNT) {
+ 		memcpy(next, &directoryCount, sizeof(directoryCount));
+ 		next += sizeof(directoryCount);
+ 	}
+ 
++	if (packedFile & ATTR_FILE_LINKCOUNT) {
++		*((uint32_t*)next) = fileStat.st_nlink;
++		next += sizeof(uint32_t);
++	}
+ 	if (packedFile & ATTR_FILE_RSRCLENGTH)
+ 	{
+ #if HAS_PATH

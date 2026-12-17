@@ -1,0 +1,25 @@
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall_table.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall_table.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall_table.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall_table.c
+@@ -1,4 +1,12 @@
+ #include <mach/kern_return.h>
++#include <mach/message.h>
++#include <mach/mach_voucher_types.h>
++
++// The existing MIG client reaches the server's real voucher implementation.
++extern kern_return_t _kernelrpc_host_create_mach_voucher(mach_port_name_t host,
++	mach_voucher_attr_raw_recipe_array_t recipes, mach_voucher_attr_recipe_size_t size, mach_port_name_t* voucher);
++extern kern_return_t _kernelrpc_mach_voucher_extract_attr_recipe(mach_port_name_t voucher,
++	mach_voucher_attr_key_t key, mach_voucher_attr_raw_recipe_t recipe, mach_msg_type_number_t* size);
+ 
+ #include <darling/emulation/xnu_syscall/mach/impl/mach_time.h>
+ #include <darling/emulation/xnu_syscall/mach/impl/mach_traps.h>
+@@ -50,6 +58,8 @@
+ 	[60] = swtch_impl,
+ 	[61] = syscall_thread_switch_impl,
+ 	[62] = clock_sleep_trap_impl,
++	[70] = _kernelrpc_host_create_mach_voucher,
++	[72] = _kernelrpc_mach_voucher_extract_attr_recipe,
+ 	[76] = _kernelrpc_mach_port_type_impl,
+ 	[77] = _kernelrpc_mach_port_request_notification_impl,
+ 	[89] = mach_timebase_info_trap_impl,

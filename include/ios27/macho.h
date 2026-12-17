@@ -41,6 +41,12 @@ typedef struct {
 int ios27_macho_parse(const uint8_t *data, size_t size,
                      ios27_macho_info *out, char *error, size_t error_size);
 
+/* Inspect a thin ARM64 header and its load commands. Segment sizes and VM
+ * ranges are checked. File offsets describe separately stored bytes, as
+ * in a dyld cache. Use ios27_macho_parse for a complete standalone file. */
+int ios27_macho_parse_commands(const uint8_t *data, size_t size,
+                              ios27_macho_info *out, char *error, size_t error_size);
+
 
 /* Host-independent preflight for 4 KiB / 16 KiB native mapping granules.
  * Must be called with metadata freshly produced by ios27_macho_parse.
@@ -87,6 +93,10 @@ int ios27_macho_entry_vm(const ios27_macho_info *info, uint64_t *address);
  * The apple vector is explicit: host platform/secret values are not leaked.
  * These calls execute trusted freestanding code, NOT a Darwin process sandbox.
  */
+#define IOS27_STARTUP_MAX_VECTOR 128u
+#define IOS27_STARTUP_MAX_STRING 4096u /* including the terminator */
+#define IOS27_STARTUP_MAX_STRINGS (64u * 1024u)
+
 typedef struct {
     int argc;
     const char *const *argv;

@@ -1,0 +1,397 @@
+diff --git a/darling/src/libsystem_kernel/emulation/CMakeLists.txt b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+--- a/darling/src/libsystem_kernel/emulation/CMakeLists.txt
++++ b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+@@ -201,6 +201,7 @@
+ 	src/xnu_syscall/bsd/impl/misc/sysctl.c
+ 	src/xnu_syscall/bsd/impl/misc/thread_selfid.c
+ 	src/xnu_syscall/bsd/impl/misc/thread_selfusage.c
++	src/xnu_syscall/bsd/impl/misc/work_interval_ctl.c
+ 	src/xnu_syscall/bsd/impl/mman/madvise.c
+ 	src/xnu_syscall/bsd/impl/mman/mman.c
+ 	src/xnu_syscall/bsd/impl/mman/msync.c
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+@@ -63,6 +63,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/sysctl.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/thread_selfid.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/thread_selfusage.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/misc/work_interval_ctl.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/mman/madvise.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/mman/mman.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/mman/msync.h>
+@@ -344,6 +345,7 @@
+ 	[182] = sys_setegid,
+ 	[183] = sys_seteuid,
+ 	[184] = sys_sigreturn,
++	[186] = sys_thread_selfcounts,
+ 	[187] = sys_fdatasync,
+ 	[188] = sys_stat,
+ 	[189] = sys_fstat,
+@@ -511,6 +513,7 @@
+ 	[478] = sys_bsdthread_ctl,
+ 	[482] = sys_thread_selfusage,
+ 	[483] = sys_csrctl,
++	[499] = sys_work_interval_ctl,
+ 	[500] = sys_getentropy,
+ 	[515] = sys_ulock_wait,
+ 	[516] = sys_ulock_wake,
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/thread_selfusage.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/thread_selfusage.h
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/thread_selfusage.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/thread_selfusage.h
+@@ -3,5 +3,6 @@
+ #define LINUX_THREAD_SELFUSAGE_H
+ 
+ long long sys_thread_selfusage(void);
++long sys_thread_selfcounts(int type, void* buf, unsigned long nbytes);
+ 
+ #endif // LINUX_THREAD_SELFUSAGE_H
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/thread_selfusage.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/thread_selfusage.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/thread_selfusage.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/thread_selfusage.c
+@@ -3,6 +3,7 @@
+ 
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
++#include <sys/errno.h>
+ 
+ #define LINUX_CLOCK_THREAD_CPUTIME_ID 3
+ 
+@@ -21,3 +22,11 @@
+ 
+ 	return (long long) ts.tv_sec * 1000000000LL + ts.tv_nsec;
+ }
++
++long sys_thread_selfcounts(int type, void* buf, unsigned long nbytes)
++{
++	(void)type;
++	(void)buf;
++	(void)nbytes;
++	return -ENOTSUP;
++}
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/work_interval_ctl.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/work_interval_ctl.h
+new file mode 100644
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/work_interval_ctl.h
+@@ -0,0 +1,9 @@
++#ifndef LINUX_WORK_INTERVAL_CTL_H
++#define LINUX_WORK_INTERVAL_CTL_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++long sys_work_interval_ctl(uint32_t operation, uint64_t work_interval_id, void* arg, size_t len);
++
++#endif
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/work_interval_ctl.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/work_interval_ctl.c
+new file mode 100644
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/work_interval_ctl.c
+@@ -0,0 +1,114 @@
++#include <darling/emulation/xnu_syscall/bsd/impl/misc/work_interval_ctl.h>
++
++#include <mach/mach_init.h>
++#include <mach/mach_port.h>
++#include <mach/message.h>
++#include <mach/port.h>
++#include <sys/errno.h>
++#include <string.h>
++
++#define WI_OP_CREATE    1u
++#define WI_OP_DESTROY   2u
++#define WI_OP_NOTIFY    3u
++#define WI_OP_CREATE2   4u
++#define WI_OP_JOIN      5u
++#define WI_OP_START     6u
++#define WI_OP_UPDATE    7u
++#define WI_OP_FINISH    8u
++#define WI_OP_GET_FLAGS 9u
++
++#define WI_FLAG_JOINABLE 0x1u
++#define WI_FLAG_IGNORED  0x20u
++
++struct wi_create_params {
++	uint64_t wicp_id;
++	mach_port_name_t wicp_port;
++	uint32_t wicp_create_flags;
++};
++
++static uint64_t next_work_interval_id = 1;
++static mach_port_t shared_joinable_port = MACH_PORT_NULL;
++
++static mach_port_t acquire_joinable_port_send_right(void)
++{
++	mach_port_t port = __atomic_load_n(&shared_joinable_port, __ATOMIC_ACQUIRE);
++	if (port == MACH_PORT_NULL) {
++		mach_port_t candidate = MACH_PORT_NULL;
++		if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &candidate) != KERN_SUCCESS)
++			return MACH_PORT_NULL;
++		mach_port_t expected = MACH_PORT_NULL;
++		if (__atomic_compare_exchange_n(&shared_joinable_port, &expected, candidate,
++		    0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++			port = candidate;
++		} else {
++			mach_port_mod_refs(mach_task_self(), candidate, MACH_PORT_RIGHT_RECEIVE, -1);
++			port = expected;
++		}
++	}
++	if (mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
++		return MACH_PORT_NULL;
++	return port;
++}
++
++long sys_work_interval_ctl(uint32_t operation, uint64_t work_interval_id, void* arg, size_t len)
++{
++	switch (operation) {
++	case WI_OP_CREATE:
++		return -ENOTSUP;
++
++	case WI_OP_CREATE2: {
++		struct wi_create_params params;
++		if (arg == NULL || work_interval_id != 0 || len < sizeof(params))
++			return -EINVAL;
++
++		memcpy(&params, arg, sizeof(params));
++		params.wicp_id = __atomic_fetch_add(&next_work_interval_id, 1, __ATOMIC_RELAXED);
++		params.wicp_create_flags |= WI_FLAG_IGNORED;
++		if (params.wicp_create_flags & WI_FLAG_JOINABLE) {
++			mach_port_t port = acquire_joinable_port_send_right();
++			if (port == MACH_PORT_NULL)
++				return -ENOMEM;
++			params.wicp_port = port;
++		} else {
++			params.wicp_port = MACH_PORT_NULL;
++		}
++		memcpy(arg, &params, sizeof(params));
++		return 0;
++	}
++
++	case WI_OP_DESTROY:
++		if (arg != NULL || work_interval_id == 0)
++			return -EINVAL;
++		return 0;
++
++	case WI_OP_NOTIFY:
++	case WI_OP_START:
++	case WI_OP_UPDATE:
++	case WI_OP_FINISH:
++		if (arg == NULL || work_interval_id == 0)
++			return -EINVAL;
++		return 0;
++
++	case WI_OP_JOIN:
++		if (arg != NULL)
++			return -EINVAL;
++		return 0;
++
++	case WI_OP_GET_FLAGS: {
++		struct wi_create_params params;
++		if (arg == NULL || len < sizeof(params))
++			return -EINVAL;
++		mach_port_name_t port_name = (mach_port_name_t)work_interval_id;
++		if (!MACH_PORT_VALID(port_name))
++			return -EINVAL;
++		memset(&params, 0, sizeof(params));
++		params.wicp_port = port_name;
++		params.wicp_create_flags = WI_FLAG_JOINABLE | WI_FLAG_IGNORED;
++		memcpy(arg, &params, sizeof(params));
++		return 0;
++	}
++
++	default:
++		return -ENOTSUP;
++	}
++}
+diff --git a/libsyscall/wrappers/work_interval.c b/libsyscall/wrappers/work_interval.c
+--- a/libsyscall/wrappers/work_interval.c
++++ b/libsyscall/wrappers/work_interval.c
+@@ -274,45 +274,149 @@
+ }
+ 
+ #ifdef DARLING
+-#include <stdio.h>
+-
+-work_interval_instance_t work_interval_instance_alloc(work_interval_t wi) {
+-    puts("STUB: work_interval_instance_alloc called");
+-    return (work_interval_instance_t)0;
+-}
+-
+-void work_interval_instance_clear(work_interval_instance_t wii) {
+-    puts("STUB: work_interval_instance_clear called");
+-}
+-
+-int work_interval_instance_finish(work_interval_instance_t wii) {
+-    puts("STUB: work_interval_instance_finish called");
+-    return 0;
+-}
+-
+-void work_interval_instance_free(work_interval_instance_t wii) {
+-    puts("STUB: work_interval_instance_free called");
+-}
+-
+-void work_interval_instance_set_deadline(work_interval_instance_t wii, uint64_t deadline) {
+-    puts("STUB: work_interval_instance_set_deadline called");
+-}
+-
+-void work_interval_instance_set_finish(work_interval_instance_t wii, uint64_t current_finish) {
+-    puts("STUB: work_interval_instance_set_finish called");
+-}
+-
+-void work_interval_instance_set_start(work_interval_instance_t wii, uint64_t start) {
+-    puts("STUB: work_interval_instance_set_start called");
+-}
+-
+-int work_interval_instance_start(work_interval_instance_t wii) {
+-    puts("STUB: work_interval_instance_start called");
+-    return 0;
+-}
+-
+-int work_interval_instance_update(work_interval_instance_t wii) {
+-    puts("STUB: work_interval_instance_update called");
+-    return 0;
++struct work_interval_instance {
++	work_interval_t wii_wi;
++	uint64_t wii_id;
++	uint64_t wii_start;
++	uint64_t wii_finish;
++	uint64_t wii_deadline;
++	uint64_t wii_complexity;
++};
++
++work_interval_instance_t
++work_interval_instance_alloc(work_interval_t wi)
++{
++	if (wi == NULL) {
++		errno = EINVAL;
++		return NULL;
++	}
++	work_interval_instance_t wii = calloc(1, sizeof(*wii));
++	if (wii == NULL) {
++		errno = ENOMEM;
++		return NULL;
++	}
++	wii->wii_wi = wi;
++	return wii;
++}
++
++void
++work_interval_instance_free(work_interval_instance_t wii)
++{
++	free(wii);
++}
++
++void
++work_interval_instance_clear(work_interval_instance_t wii)
++{
++	if (wii == NULL) {
++		return;
++	}
++	wii->wii_start = 0;
++	wii->wii_finish = 0;
++	wii->wii_deadline = 0;
++	wii->wii_complexity = 0;
++}
++
++uint64_t
++work_interval_instance_get_id(work_interval_instance_t wii)
++{
++	return wii ? wii->wii_id : 0;
++}
++
++uint64_t
++work_interval_instance_get_start(work_interval_instance_t wii)
++{
++	return wii ? wii->wii_start : 0;
++}
++
++void
++work_interval_instance_set_start(work_interval_instance_t wii, uint64_t start)
++{
++	if (wii != NULL) {
++		wii->wii_start = start;
++	}
++}
++
++uint64_t
++work_interval_instance_get_finish(work_interval_instance_t wii)
++{
++	return wii ? wii->wii_finish : 0;
++}
++
++void
++work_interval_instance_set_finish(work_interval_instance_t wii, uint64_t current_finish)
++{
++	if (wii != NULL) {
++		wii->wii_finish = current_finish;
++	}
++}
++
++uint64_t
++work_interval_instance_get_deadline(work_interval_instance_t wii)
++{
++	return wii ? wii->wii_deadline : 0;
++}
++
++void
++work_interval_instance_set_deadline(work_interval_instance_t wii, uint64_t deadline)
++{
++	if (wii != NULL) {
++		wii->wii_deadline = deadline;
++	}
++}
++
++uint64_t
++work_interval_instance_get_complexity(work_interval_instance_t wii)
++{
++	return wii ? wii->wii_complexity : 0;
++}
++
++void
++work_interval_instance_set_complexity(work_interval_instance_t wii, uint64_t complexity)
++{
++	if (wii != NULL) {
++		wii->wii_complexity = complexity;
++	}
++}
++
++int
++work_interval_instance_get_telemetry_data(work_interval_instance_t wii, void *data, size_t size)
++{
++	(void)wii;
++	(void)data;
++	(void)size;
++	errno = ENOTSUP;
++	return -1;
++}
++
++int
++work_interval_instance_start(work_interval_instance_t wii)
++{
++	if (wii == NULL) {
++		errno = EINVAL;
++		return -1;
++	}
++	wii->wii_id += 1;
++	return 0;
++}
++
++int
++work_interval_instance_update(work_interval_instance_t wii)
++{
++	if (wii == NULL) {
++		errno = EINVAL;
++		return -1;
++	}
++	return 0;
++}
++
++int
++work_interval_instance_finish(work_interval_instance_t wii)
++{
++	if (wii == NULL) {
++		errno = EINVAL;
++		return -1;
++	}
++	return 0;
+ }
+ #endif

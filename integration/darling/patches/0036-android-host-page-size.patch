@@ -1,0 +1,275 @@
+diff --git a/duct-tape/src/memory.c b/duct-tape/src/memory.c
+--- a/duct-tape/src/memory.c
++++ b/duct-tape/src/memory.c
+@@ -51,7 +51,7 @@ void* aligned_alloc(size_t alignment, size_t size);
+ 
+ void* mmap(void* addr, size_t length, int prot, int flags, int fd, long int offset);
+ int munmap(void* addr, size_t length);
+-long sysconf(int name);
++int getpagesize(void);
+ 
+ int memfd_create(const char *name, unsigned int flags);
+ 
+@@ -64,20 +64,19 @@ int ftruncate(int fd, off_t length);
+ 
+ #define MAP_FAILED ((void*)-1)
+ 
+-#define _SC_PAGESIZE 30
+-
+ #define MFD_CLOEXEC 0x1
+ 
+ void dtape_memory_init(void) {
+ 
+ };
+ 
+ static uint64_t dtape_byte_count_to_page_count_round_up(uint64_t byte_count) {
+-	return (byte_count + (sysconf(_SC_PAGESIZE) - 1)) / sysconf(_SC_PAGESIZE);
++	uint64_t page_size = getpagesize();
++	return byte_count / page_size + (byte_count % page_size != 0);
+ };
+ 
+ static uint64_t dtape_byte_count_to_page_count_round_down(uint64_t byte_count) {
+-	return byte_count / sysconf(_SC_PAGESIZE);
++	return byte_count / getpagesize();
+ };
+ 
+ static int dtape_map_shared_entry_compare(dtape_map_shared_entry_t* first, dtape_map_shared_entry_t* second) {
+@@ -102,7 +101,7 @@ vm_map_t dtape_vm_map_create(struct dtape_task* task) {
+ 	os_ref_init(&map->map_refcnt, NULL);
+ 
+ 	map->max_offset = MACH_VM_MAX_ADDRESS;
+-	map->dtape_page_shift = __builtin_ctzl(sysconf(_SC_PAGESIZE));
++	map->dtape_page_shift = __builtin_ctz(getpagesize());
+ 
+ 	map->dtape_task = task;
+ 
+@@ -635,7 +634,7 @@ static int dtape_linux_protection(vm_prot_t protection) {
+  * see the same pages. Submaps, pagers and caching modes are not supported.
+  */
+ kern_return_t _mach_make_memory_entry(vm_map_t target_map, memory_object_size_t* size, memory_object_offset_t offset, vm_prot_t permission, ipc_port_t* object_handle, ipc_port_t parent_handle) {
+-	const uint64_t page_mask = sysconf(_SC_PAGESIZE) - 1;
++	const uint64_t page_mask = getpagesize() - 1;
+ 	kern_return_t kr = KERN_SUCCESS;
+ 	dtape_map_shared_descriptor_t* descriptor = NULL;
+ 	dtape_map_shared_descriptor_t* parent_descriptor = dtape_memory_entry_descriptor(parent_handle);
+@@ -946,7 +945,7 @@ static uintptr_t dtape_task_map_pages(vm_map_t map, dtape_map_shared_descriptor_t*
+ };
+ 
+ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* address, mach_vm_size_t initial_size, mach_vm_offset_t mask, int flags, ipc_port_t port, vm_object_offset_t offset, boolean_t copy, vm_prot_t cur_protection, vm_prot_t max_protection, vm_inherit_t inheritance) {
+-	const uint64_t page_size = sysconf(_SC_PAGESIZE);
++	const uint64_t page_size = getpagesize();
+ 	const uint64_t page_mask = page_size - 1;
+ 	bool mask_cur_protection = (cur_protection & VM_PROT_IS_MASK) != 0;
+ 	bool mask_max_protection = (max_protection & VM_PROT_IS_MASK) != 0;
+@@ -1251,7 +1250,7 @@ kern_return_t mach_vm_region(vm_map_t map, mach_vm_offset_t* address, mach_vm_size_t
+ 			}
+ 
+ 			*address = region_info.start_address;
+-			*size = region_info.page_count * sysconf(_SC_PAGESIZE);
++			*size = region_info.page_count * getpagesize();
+ 
+ 			if (flavor == VM_REGION_BASIC_INFO_64) {
+ 				vm_region_basic_info_64_t out = (vm_region_basic_info_64_t)info;
+@@ -1351,7 +1350,7 @@ kern_return_t mach_vm_region_recurse(vm_map_t map, mach_vm_address_t* address, mach_vm_size_t
+ 	}
+ 
+ 	*address = region_info.start_address;
+-	*size = region_info.page_count * sysconf(_SC_PAGESIZE);
++	*size = region_info.page_count * getpagesize();
+ 
+ 	if (*infoCnt == VM_REGION_SUBMAP_SHORT_INFO_COUNT_64) {
+ 		vm_region_submap_info_64_t out = (vm_region_submap_info_64_t)info;
+diff --git a/duct-tape/src/host.c b/duct-tape/src/host.c
+--- a/duct-tape/src/host.c
++++ b/duct-tape/src/host.c
+@@ -29,7 +29,7 @@ int sysinfo(struct sysinfo *info);
+ long sysconf(int name);
+ #define _SC_NPROCESSORS_CONF 83
+ #define _SC_NPROCESSORS_ONLN 84
+-#define _SC_PAGESIZE 30
++int getpagesize(void);
+ 
+ // XNU's default timeshare quantum (std_quantum_us is 10 ms)
+ #define DTAPE_HOST_SCHED_QUANTUM_MS 10
+@@ -370,7 +370,7 @@ static void linux_vm_page_counts(natural_t* free_count, natural_t* active_count, natural_t* wire_count) {
+ 	}
+ 
+ 	uint64_t mem_unit = si.mem_unit ? si.mem_unit : 1;
+-	uint64_t page_size = sysconf(_SC_PAGESIZE);
++	uint64_t page_size = getpagesize();
+ 	uint64_t used = si.totalram - si.freeram;
+ 	uint64_t buffers = si.bufferram < used ? si.bufferram : used;
+ 
+diff --git a/duct-tape/CMakeLists.txt b/duct-tape/CMakeLists.txt
+--- a/duct-tape/CMakeLists.txt
++++ b/duct-tape/CMakeLists.txt
+@@ -422,3 +422,5 @@ endfunction()
+ dtape_inprocess_test(dtape_voucher_attr_test voucher_attr)
+ dtape_inprocess_test(dtape_host_task_policy_test host_task_policy)
+ dtape_inprocess_test(dtape_thread_vm_ipc_test thread_vm_ipc)
++dtape_inprocess_test(dtape_android_host_page_size_test android_host_page_size)
++target_link_options(dtape_android_host_page_size_test PRIVATE -Wl,--wrap=sysconf)
+diff --git a/tests/host/android_host_page_size_test.c b/tests/host/android_host_page_size_test.c
+new file mode 100644
+--- /dev/null
++++ b/tests/host/android_host_page_size_test.c
+@@ -0,0 +1,159 @@
++#include "dtape_test_harness.h"
++
++#include <darlingserver/duct-tape/task.h>
++#include <ipc/ipc_port.h>
++#include <mach/mach_traps.h>
++#include <vm/vm_map.h>
++
++// Duct-tape compiles against XNU headers. These declarations are for the test's
++// Linux mappings, whose boundaries the task memory hooks observe.
++int getpagesize(void);
++void* mmap(void*, size_t, int, int, int, long);
++int munmap(void*, size_t);
++int mincore(void*, size_t, unsigned char*);
++
++kern_return_t mach_port_allocate(ipc_space_t, mach_port_right_t, mach_port_name_t*);
++kern_return_t mach_port_extract_right(ipc_space_t, mach_port_name_t, mach_msg_type_name_t, ipc_port_t*, mach_msg_type_name_t*);
++
++static size_t host_page_size;
++static uintptr_t expected_start;
++static size_t expected_pages;
++static unsigned free_calls;
++
++// Reproduce the Android response to the glibc selector that the old VM layer
++// passed. The test's host mappings use the actual page size from getpagesize().
++long __real_sysconf(int name);
++long __wrap_sysconf(int name) {
++	return name == 30 ? 1 : __real_sysconf(name);
++}
++
++static void* map_pages(size_t count) {
++	void* address = mmap(NULL, count * host_page_size, 3 /* read/write */, 0x22 /* private/anonymous */, -1, 0);
++	CHECK(address != (void*)-1);
++	return address;
++}
++
++static uintptr_t allocate_pages(void* context, size_t count, int protection, uintptr_t hint, dtape_memory_flags_t flags) {
++	CHECK(count == expected_pages);
++	return (uintptr_t)map_pages(count);
++}
++
++static int free_pages(void* context, uintptr_t address, size_t count) {
++	++free_calls;
++	CHECK(address == expected_start);
++	CHECK(count == expected_pages);
++	return munmap((void*)address, count * host_page_size);
++}
++
++// A 64-bit user message has 32-bit port names and a four-byte descriptor alignment.
++typedef struct {
++	mach_msg_bits_t bits;
++	mach_msg_size_t size;
++	mach_port_name_t remote_port;
++	mach_port_name_t local_port;
++	mach_port_name_t voucher_port;
++	mach_msg_id_t id;
++	mach_msg_body_t body;
++	mach_msg_ool_descriptor64_t descriptor;
++} user_message_t;
++_Static_assert(sizeof(user_message_t) == 44, "64-bit user OOL message size");
++
++static mach_msg_return_t mach_msg_call(void* message, mach_msg_option_t options, mach_msg_size_t send_size, mach_msg_size_t receive_size, mach_port_name_t receive_name) {
++	struct mach_msg_overwrite_trap_args args;
++	__builtin_memset(&args, 0, sizeof(args));
++	args.msg = (user_addr_t)(uintptr_t)message;
++	args.option = options;
++	args.send_size = send_size;
++	args.rcv_size = receive_size;
++	args.rcv_name = receive_name;
++	return mach_msg_overwrite_trap(&args);
++}
++
++static void send_and_receive(const process_t* sender, const process_t* receiver,
++		mach_port_name_t send_name, mach_port_name_t receive_name, size_t pages,
++		size_t first_page_offset, size_t last_page_unused) {
++	uint8_t* mapping = map_pages(pages + 2);
++	uint8_t* source = mapping + host_page_size + first_page_offset;
++	size_t length = pages * host_page_size - first_page_offset - last_page_unused;
++	mapping[host_page_size - 1] = 0x29;
++	mapping[(pages + 1) * host_page_size] = 0x71;
++	__builtin_memset(source, 0x5a, length);
++
++	user_message_t message = {
++		.bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) | MACH_MSGH_BITS_COMPLEX,
++		.size = sizeof(message),
++		.remote_port = send_name,
++		.id = 41,
++		.body = { .msgh_descriptor_count = 1 },
++		.descriptor = {
++			.address = (uintptr_t)source,
++			.deallocate = TRUE,
++			.copy = MACH_MSG_VIRTUAL_COPY,
++			.type = MACH_MSG_OOL_DESCRIPTOR,
++			.size = length,
++		},
++	};
++	expected_start = (uintptr_t)(mapping + host_page_size);
++	expected_pages = pages;
++	free_calls = 0;
++	become(sender);
++	CHECK_KR(mach_msg_call(&message, MACH_SEND_MSG, sizeof(message), 0, MACH_PORT_NULL), MACH_MSG_SUCCESS);
++	CHECK(free_calls == 1);
++	unsigned char resident;
++	for (size_t i = 1; i <= pages; ++i) {
++		CHECK(mincore(mapping + i * host_page_size, host_page_size, &resident) == -1);
++	}
++	CHECK(mincore(mapping, host_page_size, &resident) == 0);
++	CHECK(mincore(mapping + (pages + 1) * host_page_size, host_page_size, &resident) == 0);
++	CHECK(mapping[host_page_size - 1] == 0x29);
++	CHECK(mapping[(pages + 1) * host_page_size] == 0x71);
++
++	struct {
++		user_message_t message;
++		uint8_t trailer[128];
++	} received = {0};
++	become(receiver);
++	CHECK_KR(mach_msg_call(&received, MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_TIMEOUT, 0, 24, receive_name), MACH_RCV_TOO_LARGE);
++	CHECK(received.message.size == sizeof(user_message_t));
++	CHECK_KR(mach_msg_call(&received, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(received), receive_name), MACH_MSG_SUCCESS);
++	CHECK(received.message.id == message.id);
++	CHECK(received.message.body.msgh_descriptor_count == 1);
++	CHECK(received.message.descriptor.type == MACH_MSG_OOL_DESCRIPTOR);
++	CHECK(received.message.descriptor.size == length);
++	uint8_t* payload = (void*)(uintptr_t)received.message.descriptor.address;
++	for (size_t i = 0; i < length; ++i) {
++		CHECK(payload[i] == 0x5a);
++	}
++	CHECK(munmap(payload, pages * host_page_size) == 0);
++	CHECK(munmap(mapping, host_page_size) == 0);
++	CHECK(munmap(mapping + (pages + 1) * host_page_size, host_page_size) == 0);
++}
++
++int main(void) {
++	host_page_size = getpagesize();
++	static dtape_hooks_t test_hooks;
++	test_hooks = hooks;
++	test_hooks.task_allocate_pages = allocate_pages;
++	test_hooks.task_free_pages = free_pages;
++	dtape_init(&test_hooks);
++	process_t sender, receiver;
++	process_create(&sender, 100);
++	process_create(&receiver, 200);
++	harness_ready();
++
++	become(&receiver);
++	mach_port_name_t receive_name = MACH_PORT_NULL;
++	ipc_port_t port = IP_NULL;
++	mach_msg_type_name_t type = 0;
++	CHECK_KR(mach_port_allocate(receiver.task->xnu_task.itk_space, MACH_PORT_RIGHT_RECEIVE, &receive_name), KERN_SUCCESS);
++	CHECK_KR(mach_port_extract_right(receiver.task->xnu_task.itk_space, receive_name, MACH_MSG_TYPE_MAKE_SEND, &port, &type), KERN_SUCCESS);
++	become(&sender);
++	mach_port_name_t send_name = ipc_port_copyout_send(port, sender.task->xnu_task.itk_space);
++	CHECK(MACH_PORT_VALID(send_name));
++
++	send_and_receive(&sender, &receiver, send_name, receive_name, 12, 0, 0);
++	send_and_receive(&sender, &receiver, send_name, receive_name, 49, 0, 0);
++	send_and_receive(&sender, &receiver, send_name, receive_name, 2, 19, 31);
++	printf("PASS: deallocating OOL messages preserve adjacent pages (%u checks)\n", checks);
++	return 0;
++}

@@ -1,0 +1,136 @@
+diff --git a/darling/src/libsystem_kernel/emulation/CMakeLists.txt b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+--- a/darling/src/libsystem_kernel/emulation/CMakeLists.txt
++++ b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+@@ -195,6 +195,7 @@
+ 	src/xnu_syscall/bsd/impl/misc/getlogin.c
+ 	src/xnu_syscall/bsd/impl/misc/getrlimit.c
+ 	src/xnu_syscall/bsd/impl/misc/getrusage.c
++	src/xnu_syscall/bsd/impl/misc/proc_rlimit_control.c
+ 	src/xnu_syscall/bsd/impl/misc/iopolicysys.c
+ 	src/xnu_syscall/bsd/impl/misc/kdebug_trace.c
+ 	src/xnu_syscall/bsd/impl/misc/mac_syscall.c
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+@@ -51,5 +51,6 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/mac_syscall.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/proc_info.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/misc/proc_rlimit_control.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/ptrace.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/reboot.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/setlogin.h>
+@@ -488,5 +489,6 @@
+ 	[443] = sys_guarded_kqueue_np,
+ 	[444] = sys_change_fdguard_np,
++	[446] = sys_proc_rlimit_control,
+ 	[447] = sys_connectx,
+ 	[448] = sys_disconnectx,
+ 	[461] = sys_getattrlistbulk,
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/proc_rlimit_control.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/proc_rlimit_control.h
+new file mode 100644
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/proc_rlimit_control.h
+@@ -0,0 +1,6 @@
++#ifndef DARLING_PROC_RLIMIT_CONTROL_H
++#define DARLING_PROC_RLIMIT_CONTROL_H
++
++long sys_proc_rlimit_control(int pid, int flavor, void* arg);
++
++#endif
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/proc_rlimit_control.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/proc_rlimit_control.c
+new file mode 100644
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/proc_rlimit_control.c
+@@ -0,0 +1,92 @@
++#include <darling/emulation/xnu_syscall/bsd/impl/misc/proc_rlimit_control.h>
++
++#include <stddef.h>
++#include <stdint.h>
++#include <sys/errno.h>
++
++extern void __simple_printf(const char* format, ...);
++#include <darling/emulation/xnu_syscall/bsd/impl/unistd/getpid.h>
++
++#define RLIMIT_WAKEUPS_MONITOR 1
++#define RLIMIT_CPU_USAGE_MONITOR 2
++#define RLIMIT_THREAD_CPULIMITS 3
++#define RLIMIT_FOOTPRINT_INTERVAL 4
++
++#define WAKEMON_ENABLE 0x01
++#define WAKEMON_DISABLE 0x02
++#define WAKEMON_GET_PARAMS 0x04
++#define WAKEMON_SET_DEFAULTS 0x08
++#define WAKEMON_MAKE_FATAL 0x10
++#define WAKEMON_DEFAULT_RATE 150
++
++#define CPUMON_MAKE_FATAL 0x1000
++#define FOOTPRINT_INTERVAL_RESET 0x1
++
++struct wakeup_monitor_params {
++	uint32_t flags;
++	int32_t rate;
++};
++
++// Like Darling's I/O-policy adapter, retain controls used by the guest while
++// leaving host-side resource enforcement to the Android process scheduler.
++static uint32_t wakeup_flags = WAKEMON_DISABLE;
++static int32_t wakeup_rate = -1;
++
++static long wakeup_monitor(void* arg)
++{
++	struct wakeup_monitor_params* params = arg;
++	if (params == NULL)
++		return -EFAULT;
++
++	if (params->flags & WAKEMON_GET_PARAMS) {
++		params->flags = __atomic_load_n(&wakeup_flags, __ATOMIC_RELAXED);
++		params->rate = __atomic_load_n(&wakeup_rate, __ATOMIC_RELAXED);
++		return 0;
++	}
++
++	if (params->flags & WAKEMON_ENABLE) {
++		int32_t rate = params->flags & WAKEMON_SET_DEFAULTS ? WAKEMON_DEFAULT_RATE : params->rate;
++		if (rate <= 0)
++			return -EINVAL;
++		params->rate = rate;
++		__atomic_store_n(&wakeup_rate, rate, __ATOMIC_RELAXED);
++		__atomic_store_n(&wakeup_flags, WAKEMON_ENABLE | (params->flags & WAKEMON_MAKE_FATAL), __ATOMIC_RELAXED);
++		return 0;
++	}
++
++	if (params->flags & WAKEMON_DISABLE) {
++		params->flags = WAKEMON_DISABLE;
++		params->rate = -1;
++		__atomic_store_n(&wakeup_rate, -1, __ATOMIC_RELAXED);
++		__atomic_store_n(&wakeup_flags, WAKEMON_DISABLE, __ATOMIC_RELAXED);
++		return 0;
++	}
++
++	return -EINVAL;
++}
++
++long sys_proc_rlimit_control(int pid, int flavor, void* arg)
++{
++	__simple_printf("proc_rlimit_control pid=%d flavor=%d arg=0x%lx\n", pid, flavor, (unsigned long)(uintptr_t)arg);
++	if (pid != -1 && pid != sys_getpid())
++		return -ESRCH;
++
++	switch (flavor) {
++	case RLIMIT_WAKEUPS_MONITOR:
++		return wakeup_monitor(arg);
++	case RLIMIT_CPU_USAGE_MONITOR:
++		return ((uintptr_t)arg & CPUMON_MAKE_FATAL) ? 0 : -EINVAL;
++	case RLIMIT_THREAD_CPULIMITS: {
++		uint32_t limits = (uint32_t)(uintptr_t)arg;
++		uint32_t percent = limits & 0xff;
++		uint32_t refill_ms = (limits >> 8) & 0xffffff;
++		if (percent >= 100 || refill_ms == 0)
++			return -EINVAL;
++		return 0;
++	}
++	case RLIMIT_FOOTPRINT_INTERVAL:
++		return ((uintptr_t)arg & FOOTPRINT_INTERVAL_RESET) ? 0 : -EINVAL;
++	default:
++		return -EINVAL;
++	}
++}

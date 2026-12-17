@@ -1,0 +1,425 @@
+{
+  "base_revision": "e41ffd0d9799d740d85e0e90812d6ed25df51200",
+  "patches": [
+    {
+      "directory": ".",
+      "path": "patches/0001-cross-compiler-version.patch"
+    },
+    {
+      "directory": "src/external/bootstrap_cmds",
+      "path": "patches/0002-mig-host-resource-headers.patch"
+    },
+    {
+      "directory": ".",
+      "path": "patches/0003-guest-resource-header-scope.patch"
+    },
+    {
+      "directory": ".",
+      "path": "patches/0004-android-posix-shared-objects.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0005-system-config-test-headers.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0006-ptrace-request-type.patch"
+    },
+    {
+      "directory": ".",
+      "path": "patches/0007-bsdln-portable-strrchr.patch"
+    },
+    {
+      "directory": ".",
+      "path": "patches/0008-nonroot-namespace-identities.patch"
+    },
+    {
+      "directory": "src/external/dyld",
+      "path": "patches/0009-simulator-signature-registration.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0010-shared-cache-signatures.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0011-simulator-kernel-callbacks.patch"
+    },
+    {
+      "directory": "src/external/libsystem",
+      "path": "patches/0012-libsystem-callback-tag.patch"
+    },
+    {
+      "directory": "src/external/dyld",
+      "path": "patches/0013-simulator-host-lookup.patch"
+    },
+    {
+      "directory": ".",
+      "path": "patches/0014-executable-boot-hash.patch"
+    },
+    {
+      "directory": ".",
+      "path": "patches/0015-tsd-user-address-mask.patch"
+    },
+    {
+      "directory": "src/external/dyld",
+      "path": "patches/0016-simulator-thread-registers.patch"
+    },
+    {
+      "directory": "src/external/dyld",
+      "path": "patches/0017-simulator-private-code-pages.patch"
+    },
+    {
+      "directory": "src/external/libpthread",
+      "path": "patches/0018-pthread-workgroup-callbacks.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0019-kernel-bootargs.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0020-native-kevent-workqueue.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0021-simulator-workqueue-features.patch"
+    },
+    {
+      "directory": "src/external/libpthread",
+      "path": "patches/0022-pthread-workqueue-capabilities.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0023-native-workloops.patch"
+    },
+    {
+      "directory": ".",
+      "path": "patches/0024-prefix-private-state-directories.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0025-restricted-interface-addresses.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0026-simulator-spawn-lifecycle.patch"
+    },
+    {
+      "directory": "src/external/dyld",
+      "path": "patches/0027-simulator-cache-thread-registers.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0028-abort-reason-diagnostics.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0029-spawn-dataless-policy.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0030-mach-msg2-bridge.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0031-migrating-server-fiber-tls.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0032-task-audit-identities.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0033-bank-voucher-manager.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0034-host-and-task-policy-queries.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0035-thread-voucher-purgeable-and-locks.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0036-android-host-page-size.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0037-proc-rlimit-control.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0038-ulock-wait-mismatch.patch"
+    },
+    {
+      "directory": "src/external/libkqueue",
+      "path": "patches/0039-kqchan-stale-readiness.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0040-android-thread-procfs.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0041-android-host-cpu-count.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0042-cooperative-workqueue-requests.patch"
+    },
+    {
+      "directory": "src/external/libpthread",
+      "path": "patches/0043-cooperative-pthread-workers.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0044-android-process-start-time.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0045-process-audit-generation.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0046-proc-pid-audit-generation.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0047-apple-platform-binary-csflags.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0048-vm-map-copy-private-snapshot.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0049-simulator-sandbox-getattrlist-fullpath.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0050-mach-vm-purgable-timer-leeway-traps.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0051-mincore-page-alignment.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0052-work-interval-and-thread-selfcounts.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0053-exec-pidversion-and-shared-vm-remap.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0054-app-lifecycle-syscalls-and-renameatx.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0055-arm64-statfs-mnt-local-and-fcntl-ofd.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0056-shared-remap-host-page-boundaries.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0057-dispatch2-reply-lifetime.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0058-protected-exception-identity.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0059-ipc-port-sentinel-conversion.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0060-spawn-port-server.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0061-spawn-port-actions.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0062-retained-workloop-control.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0063-mach-vector-auxiliary-sizes.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0064-mach-voucher-client-traps.patch"
+    },
+    {
+      "directory": "src/external/darlingserver",
+      "path": "patches/0065-mach-port-diagnostics.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0066-guarded-file-io.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0067-authenticated-open-availability.patch"
+    },
+    {
+      "directory": "src/external/xnu",
+      "path": "patches/0068-foundation-atomic-file-attributes.patch"
+    }
+  ],
+  "files": {
+    "cmake/clang_version_check.cmake": "0de39308a22897431c9dc635276cafacb2aecb0c4b8accdb145f38de97c4738b",
+    "src/external/bootstrap_cmds/CMakeLists.txt": "012db57f098c718d77ae199c40d59b7e169a6133a7bce2686f4137e9bfbf4f53",
+    "src/CMakeLists.txt": "78d4e356f4723c910dcd0fa4d9a5307e1152d92acf201061d73bd579977972a5",
+    "src/startup/mldr/CMakeLists.txt": "53c668f340f25c6c7fe98e8ad4daa7a5f65b0b2f8913f260e9186a02cd652a69",
+    "src/startup/mldr/elfcalls/elfcalls.c": "1218473f6cd6e3d88ad52872bd1377425e50cbceab3e0d6dd33d68b698a408f0",
+    "src/startup/mldr/elfcalls/posix_shm.c": "4250623eeb6e929175977664c1bb37455c11076a120d33759637cc4d8739a48d",
+    "src/startup/mldr/elfcalls/posix_shm.h": "44f399e52c5ef11e3e7fa7afdfc74df05aabf1dead47b62a04e2f24d9ae64cb3",
+    "tests/mldr/posix_shm.c": "5a53855baad2e91bfc0a0997524f94a1cb9819ccc040aa55eaf8e8059019b851",
+    "src/external/darlingserver/tests/CMakeLists.txt": "4364f415071af6446c5d9ae09d2d0305fc3f07446e678c1d5b5eee2c5e57a088",
+    "src/external/darlingserver/tests/host/thread_discovery_test.cpp": "1dad2edcd41b582c1450a2754165768853f46979364343c44dabbc6d01da3e9e",
+    "src/bsdln/ln.c": "ddfa2ec951e6895d6903948e1a5dcaf94b6a80950aa2cd816ab58b91ba0f6611",
+    "src/startup/launcher-server.c": "d28286e393803b3014ddfe262dc8cf83fb9986d8a7ad0245ac5533d6ae328cf0",
+    "src/startup/launcher-server.h": "90323855d6cac406e719dc06a6cbcd4d7363c4a52d3ec1358ad05dafc724fa54",
+    "src/startup/darling.c": "24c0c91fbbdc1ebfb38d1488a0844458982559610c4b5c93b7d4e36e26a81d36",
+    "tests/launcher/server.c": "36c370be1499bebfa216ba82c944743a9df146841ce52efc27a02bbaa52d725c",
+    "tests/launcher/test-missing-init.py": "1d32cbec91d14989649fe076de54b1e1665b8e1f3ea3f98faa6de5b29ea8f44e",
+    "src/external/dyld/src/dyld2.cpp": "b152e013fc02a10a89ab4dcb719c4d93394872ef857a99b3b995c21f9e3c5019",
+    "src/external/dyld/src/simulator_cache_tsd.h": "b5a2154b07960db9a6b245222892c5a6ddbfc2c4389b65dc7b322dd09ff6ec66",
+    "src/external/darlingserver/src/code-signing.cpp": "6852768c32137ea135baa9396a5be3e0f28b435d39a6b09747c659443f1b8eab",
+    "src/external/darlingserver/src/codesign/dc_codesign.c": "9e283d2e4a9f56c5d39905c57cc71523b956dd856549b7188f8bf7ccc51f709c",
+    "src/external/darlingserver/include/darlingserver/dc_codesign.h": "fb904905d1be846a557b03ac44c09d0a093917fde729322bc34c226c800f03e8",
+    "src/external/xnu/libsyscall/wrappers/_libkernel_init.h": "714f82454ebc2f7fa3b269dcddd5cb05c130713a29fd96bc17404cd332671cf3",
+    "src/external/xnu/libsyscall/wrappers/_libkernel_init.c": "b60eddeda385a98fead853174c1d929444253d2e78c408d38c695bf5604db0c1",
+    "src/external/xnu/libsyscall/wrappers/darling_kernel_callbacks.h": "55f54473dec54931e8606eacda0f62369dc9c65b2fb0cc411b892b6cbf6efff8",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/posix_spawn.c": "2d5048f782d7637256ffeef682df2da6be70901f59ad527a61428c80b7929f12",
+    "src/external/libsystem/init.c": "7ca5b303261dc5573cfc11b084e6aedefdfaa9f56319c753d37e4fe1b9940730",
+    "src/startup/mldr/boot_hash.h": "0eb9fd1ff41eb56c807bcae4c04448ced34dd64c20563afea0a38f9fd1dbe009",
+    "src/startup/mldr/boot_hash.c": "a2f319a54fe5d4b2467173f9f6f063754e6de9754d72c865eca08ff6c61a3684",
+    "src/startup/mldr/loader.h": "45b20816a8367f008abe04b738b8b8cf5a2634a443fcd94fdd176b5c9c8b9f10",
+    "src/startup/mldr/mldr.c": "662e0c6da3fc6637e4a06999ac808ed21d26b8f2ed5e7a3799000235851fd51b",
+    "src/startup/mldr/stack.c": "74e9ae9e7caa55c1e21a4244061b3a8cd78cb1d74d3fa2baf423036c6a5b8bcc",
+    "src/startup/mldr/tsd_rewrite.h": "94808327046535e0dd819edf237f8d7f1a99c757ea0cbf8371f7334e5ace95dd",
+    "tests/mldr/tsd_rewrite.c": "49cdcf8e4d3937ff2b6486b15be5744015e044d4a681f056e508ef6acc9e66b5",
+    "src/external/libpthread/src/pthread.c": "9c700693578ecc6db7caebef696a06af1473c383c52be6dbe628b3a7760611fd",
+    "src/external/libpthread/private/pthread/workgroup_private.h": "5f3cc5912fb637f27938888a1f0d1790e9ebc22ae3467ebdc44943365f42b235",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_kern.c": "e98bf6c9f1fb93f7836b21d83ac9abcd4e3f66cf240fab3dbec6703c5f40b330",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/CMakeLists.txt": "adfe6d2fec246b56457c900e40f275d15f8bd026c85825aad6583538dc0d955f",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/kqueue/kevent_workq.h": "2e7966c7c63376dae77bc99c6e37e97fad951505a7456c4e2eae75cda5610d68",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.h": "c868b0f53ab59a64df93c9e3537b95618a13d20c85f297e8cd9213654a4bff7a",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_workq.c": "cae69b7ac911e53902659f38648c5f398d9c7461c7a5a4256146427effde49a2",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_qos.c": "db8c36973aa3fc41c283bb467bcd9089704e4c20b4dc62c2ec1ffd80edf0d932",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.c": "af798a106ced686d473c34677097588921045c8e92fcbcddc0b43068fb47b8bf",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.c": "0b47f326ed80c3915400a8b1825fa4bd4d0108254365758691e6a7b424425de7",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/kqueue/kevent_id.h": "77151834bc8f7fa4895efd8cfa6274ada4e7a57a177e34bbfd126cc7d9e8fecc",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_id.c": "357b8e40bf89175b25a086a3031be58246e6eb737958828829710b0584db1384",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c": "047b463efbe424b92392a5034c2c22b22e790160ead23b4652b90598b68852ba",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_net.c": "b3d37434ed17b398a70e7a6aea7120968357508f34100fee85b6c770644afee8",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/process/spawn_lifecycle.h": "0286abef371d18d742c49064683f23cefef4d797287b0d25f583be06710cd9cd",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/spawn_lifecycle.c": "15bff82908d0bbd399e79daea680a840437368e4546f65f10dd523cb8a455f27",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/spawn_hooks.h": "163232acc74e6cfd4cbcbe6cdb1a31d74d2b28d16c8afff737ad148e9d074b00",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/abort_with_payload.c": "dd0794e69a24d7315b708775de6df80681b5b3bf62afda8fd85f55c602003cd7",
+    "src/external/xnu/libsyscall/wrappers/darling_spawn_policy.h": "c1e898c84b5aeb40be332cdd5ef040820eee44fd9d6cd565fc0e90c49672a8a9",
+    "src/external/xnu/bsd/sys/spawn_internal.h": "6afe72e09b93f90efead532f23556dfad99e1a0aba3b425b47c7da5ad3ebe8a2",
+    "src/external/xnu/libsyscall/wrappers/spawn/posix_spawn.c": "7b10d61434640ef4423375e1a6695e127d9c0ef9144866c176b6d6c8464123ea",
+    "src/external/xnu/libsyscall/wrappers/spawn/spawn_private.h": "df82adbd0cfd61ae47988a2d953546c6fda4642a4ddda35957bebac2742000be",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/iopolicysys.h": "6fcd549f9bdde8c2ae4bb25d232a32e39972f7f91abe61184a95ea7d0857d25c",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/iopolicysys.c": "fd521e2ff01ec06d75205ef9d9723ffad24562947b0e595530084cc8567cb8aa",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/execve.c": "4cb76e265dda974af3d28c2f9f260c2343ec50fc1893d5515bf4a452bd99d983",
+    "src/external/xnu/libsyscall/mach/mach_msg.c": "a0545a9de7eeed13f53bc1167513e7b8372d8c09cac3626ea2f52b372dcc3d80",
+    "src/external/xnu/libsyscall/mach/darling_mach_msg2.h": "4adc90f3ed8ea628b86b21138b08838e93568a1e7e93a8ab15d88d5d7a2a9286",
+    "src/external/darlingserver/src/thread.cpp": "30729082f7bcbdd4522637bb79d74c54d17d210bba2b697242c97b1631c0d8a3",
+    "src/external/darlingserver/include/darlingserver/fiber-tls.hpp": "5248dac745cc5abeb6caef98f58cbe5a5c9a340f7e46aa7f960f6aa6d71afdfb",
+    "src/external/darlingserver/duct-tape/src/task.c": "72e6abb894e78a4182ecdb7e958b95f04b08cc1c15222310540b4a67cf8a1152",
+    "src/external/darlingserver/duct-tape/CMakeLists.txt": "22e17003de12f7240daedf1bbf1bf621aa376560fb1886eb1bb43175bb5ef90f",
+    "src/external/darlingserver/duct-tape/src/bank.c": "0d87b2a630aa1f82e26975bdb3a60b83b022abf13246244a9e2c842ee778e4a0",
+    "src/external/darlingserver/duct-tape/src/bank_policy.h": "bd6b6a0b6881706b60c683e4942e2e4b96ea1b3ce752d4924906aa5fbf97bfe3",
+    "src/external/darlingserver/duct-tape/src/init.c": "5902af8212a354a612e895f11184133b6c17ea9b9b62577231ebbf677ed8c652",
+    "src/external/darlingserver/duct-tape/src/stubs.c": "a3e4a68c7bbc1614397b5a01974d6a3036497b2ca9b5df98c66806af37e1b73f",
+    "src/external/darlingserver/tests/host/bank_policy_test.c": "51db93c8ffa65b094289945e5364c2d071d139463f96960a557087b08ee68b20",
+    "src/external/darlingserver/tests/host/voucher_attr_test.c": "d75d1d2c45719564bf37585c1bb52c8aff7f8253874fe189a7d8c4f2858dc43f",
+    "src/external/darlingserver/duct-tape/src/host.c": "169a298ce45f697138e52ac2841141286b631c6243a21afb52d866970bf3664a",
+    "src/external/darlingserver/tests/host/dtape_test_harness.h": "3908c6d1b8c4bfa6d541a78343424822082c6538f40dff82824559af4b9d234f",
+    "src/external/darlingserver/tests/host/host_task_policy_test.c": "8b900a7d09776cddf976a56b4ce87dfd5238779993c639e21832290c7794e445",
+    "src/external/darlingserver/duct-tape/src/memory.c": "884fbd7f4f564bd235168a2e3d2ac1b6e99bdbd6b21ebaef6e917253d0acbf50",
+    "src/external/darlingserver/duct-tape/src/thread.c": "631a7e602568fdbd48487171869d54539f9f0261f1f7d3d587649802bde2667d",
+    "src/external/darlingserver/duct-tape/xnu/osfmk/ipc/ipc_port.h": "f8b6063bfe23ec9ddffe7b547ce37ec9cad09f121c69c0e6827e7a6b031fe6dd",
+    "src/external/darlingserver/duct-tape/xnu/osfmk/kern/exception.c": "f95f77c846a79be6ff4ceab20fe366fbb783a93e5eb23150a408838d9882a48d",
+    "src/external/darlingserver/duct-tape/xnu/osfmk/kern/ipc_tt.c": "34e04b8310b5b497a1337cbe434e3ab7006902ceb36b72f49ed2ecdfdace946c",
+    "src/external/darlingserver/duct-tape/xnu/osfmk/kern/locks.h": "457dae8bfef81d20a651afe9bfabfdc3c069819d1f9a7338824afdf4b023446a",
+    "src/external/darlingserver/duct-tape/xnu/osfmk/kern/ux_handler.c": "12481970282fb1fdc34d465c4aa8fdfde220aace7a3c67c749b68c25fb88437a",
+    "src/external/darlingserver/duct-tape/xnu/osfmk/mach/exception_types.h": "80b49ffcc0014ebdfa989e080d82900103cf16bd6cf4a0268e35f1a1dab54ddc",
+    "src/external/darlingserver/duct-tape/xnu/osfmk/mach/mach_exc.defs": "bd8985bdc013a93a667ff82990c8d55105c6de23e43a9b9fe338d9cf2370c1b0",
+    "src/external/darlingserver/tests/host/thread_vm_ipc_test.c": "89519f3cdbbac75c71cdfacf60b924b6ff080f394ebf6607f2baca8563ed49c9",
+    "src/external/darlingserver/tests/host/android_host_page_size_test.c": "ac5dd119e2d1a47f21fc937636d4ab5c6a55ee4e9581e1b8c3f754083ebb95b6",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/proc_rlimit_control.h": "ffb9c823e664604e208120e1c3c763635115fcc413087144ef496640c5138e3b",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/proc_rlimit_control.c": "cf05f0bc3d2f8ee16166dfd2cecaf3e73038ba539f04363b11fb17770f1117f7",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wait.c": "8dfa337ee44fdd036bda52f78083d174dc52f1684ae15fe793813a60c29b3286",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wake.c": "4b8b0a1a63bb5e9a5cc668a73abffeb4eeb40de25ca2a92082b6daf67d06f06b",
+    "src/external/libkqueue/src/linux/machport.c": "aed95e834edcf94d65d90b08ed1d7f0870914e5e46a8bae45d5bd3ebf4f6c75e",
+    "src/external/libkqueue/src/linux/proc.c": "c736a336d09945fca3fb96da9445ee5e44259edba711af6f2001d699595cd727",
+    "src/external/xnu/bsd/pthread/priority_private.h": "cdf69a7be686b0496674a7cecb9ffc2322a97786b105e65a766286f77795f1ea",
+    "src/external/xnu/bsd/pthread/workqueue_syscalls.h": "9b303fdaed2e4fcd58dde994f7d595ab6df1e8f5635595c32a0c93030ac65c79",
+    "src/external/libpthread/private/pthread/workqueue_private.h": "ce0e116dae4a818aa5f2b28d1f95b0352b2e2f298c70c820034a3dc0d3a83c77",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/misc/sysctl_kern.h": "eb87740a03fd28bbaaf459a0268f2ee7b9728304e795c69d7f45c17c553fad65",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_proc.c": "2418247fde5d2c608d5a276794d2185b356d57a6dba5604708da2feeef0ea04e",
+    "src/external/darlingserver/duct-tape/include/darlingserver/duct-tape.h": "b76a58f16fc0a522d3544019f4802609a7c2ba16f99efef450dab6ffbf688bb2",
+    "src/external/darlingserver/scripts/generate-rpc-wrappers.py": "24a09fa99fffe68b9d6a7bc86a86550e7f5aa979a7222002c8bd2fc00b8c894d",
+    "src/external/darlingserver/src/call.cpp": "9f5a1795c679b6925c05afd36d2c95cb6cfa13483e2cd7dc461e061f9ab8a3b1",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/proc_info.c": "e6f7f55130f82a90699dc93ca1211a596806d3c454739d2a66ee96f92df9c681",
+    "src/external/darlingserver/duct-tape/include/darlingserver/duct-tape/types.h": "4017fc3deed6dd049333c414a28b102e942ea91354746e531ee32145bf27a91b",
+    "src/external/darlingserver/internal-include/darlingserver/process.hpp": "5870c52ca9ed71a72f3d038ceab3c09e782986de0ebe46c82366237fc1fda32a",
+    "src/external/darlingserver/internal-include/darlingserver/thread.hpp": "49945fbe54a57ece9df5de188155b69143d93b8ce6c04477f5fee7fb9b21cbf3",
+    "src/external/darlingserver/src/process.cpp": "1c9b5fe360b63ffac12cea9ed45c2814f8d1841a8443a53974cbc35c4ed5fc2c",
+    "src/external/darlingserver/src/server.cpp": "7c3ac22bba97fb1c55d75ab676ba0e8d42fd0fb64abc7a019e7d4dbe59f4e6c3",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/xattr/getattrlist_generic.c": "f9a31b03656d5b3a59ed6072fbbd1f63de510f9779fe9a70f8ca038f6bda61d5",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/thread_selfusage.h": "d593e6dd796ad87336aed539a6ac4bddb9cfe532873ba80d044a03838c7d6cd6",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/work_interval_ctl.h": "f2bc9b16ec27948c898124d29946938c0bbe45ed8b54373154d99b9f22bdb76c",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/mach/impl/mach_traps.h": "6d1cd589e652f120c35036cbea8a18ac4e21ca90025a95884fe790c693471b8b",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/mac_syscall.c": "db86599ca9da7cc3cbf69219eeb83aadff733a86161b89a4b148b5de151872a6",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/thread_selfusage.c": "708ec980e33a83dfc88331b568d50a19b94dd99a46df193cb13991e6554054bc",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/work_interval_ctl.c": "d4fe76f878c06a05d10f337e5326e68c3749d7be1760537fb3e7a1f819268593",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/mman.c": "bd31b61fb991d81b20cd119683c63f9b8bca626b285558a6628d1d76a08440b6",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c": "25f2e0e0c3ae03275f7bf5bbb0a28f9cadb97d3e8217e27d9f34ce88f1c83fe8",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall_table.c": "433eafdf87a4aacb0291ec2b435d5ff8ff1e7be79ea82853785ab57e371c8377",
+    "src/external/xnu/libsyscall/wrappers/work_interval.c": "3ccb002c3d2885cd0b66fb274866f668a40640b4c94e291c5ada433ea80aafeb",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/conversion/fcntl/fcntl.h": "eaad7b0d54cbb610a999b04aa604624a2eb42aec2c2ddd9323f59d55468ee164",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/memorystatus_control.h": "37055566e26798542de81623164eddb7303d44f2157a035f7c9375a6dab67ffe",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/renameat.h": "d0fb335cd323c07e26ad65eb8cf1a752a137a087f041a1ed6684873bcdee2354",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/stat/guest_mount.c": "8a0c9c18b6bc6e58f2c70708fe3ce426186a4cddb2308fcc89d45f20bef4de3a",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/fcntl/fcntl.c": "61d11667af1ca099190ebf450d352e05c6eba355e095045346bc97cef108ef93",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/memorystatus_control.c": "544534be1e7e64d7d26f5f165a3efd13263dd108358e4eda15284978acd5396a",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/fstatfs.c": "2392e6cfdc23b187c6b687b7556f41d96a28ef589477387ac7761966e6339cc1",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/getfsstat.c": "ce7692f7143f5f216691446d075cd780a1b9cce4ac6789feb26a34c02247b6ae",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c": "4afa2346084224993f7d7b7412f7bd8983a9e2bf02979c27e42635b3b94f1ef1",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/renameat.c": "60adf57decc6b6e05477280f59b9511da3c0ec5835b604502e43b19d9374f454",
+    "src/external/darlingserver/duct-tape/src/kqchan.c": "f21d6d40e7bbc0593bd1b46d1f1890c5358ae42c6cdf47a4f26c46ed8fa52e06",
+    "src/external/darlingserver/duct-tape/xnu/osfmk/ipc/mach_msg.c": "3bef47b172d21abbe76d4ecefbb7edc8614a73d4f078f0d2ec486c42967fbed5",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/common/guarded/guard_args.h": "d88e1bb8857399120ee3ff0b14a387dac1ccfb457cadba79ceb73c74ce0a559f",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/common/guarded/table.h": "58b187cb2160138f6c4aafbe6a180f77ff3946516c0fcb5fe9a40c9cdc99f80e",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/guarded/guarded_open_np.h": "83da09c02689b4ce40790db347448a9062149cee12179a9e36b6fbd0158c8f40",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/guarded/guarded_write_np.h": "d96146266b225a893e9e2402fdd1f137ca9bb2d33b4dbd8dd8d83306043a6a9f",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/close.h": "5bdacedbbd567141b336b83aae299dc8c45a474f166a329580e8c4591757ed84",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/common/guarded/table.c": "37e6e6fed765137170f0d00bc202eddf04a3150c7e53e4c51b15a56f75613ee9",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/guarded/change_fdguard_np.c": "ee3e54888e810e8e4f00494394994828b830c76908e683a975a4b2437a854db9",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/guarded/guarded_close_np.c": "d0cc1e68abfe7951bf93429b9ed4e1d23d03997506eb38db707b0da37bcf99b9",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/guarded/guarded_kqueue_np.c": "6e7e8a308518ee20da290cbd7a554539f529edfe106b04b72ecee22e0c5523b4",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/guarded/guarded_open_np.c": "65ab7cfbadf92414e7213d2bd89d6d4cfcb843d4a168b9bf1448d6907b08fd95",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/guarded/guarded_write_np.c": "240462dc132150ef25d48fdf3103b5f304857b90fe378492498ab2b77c3b1b81",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/close.c": "529de92725bf2a519db422d29b200b5417d0ed022b946fd99e436c6bf3dc8d9f",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/dup.c": "c8dab5553125f127f6416a6e15eaeada6bb4996e90699f84c25988d01891a517",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/dup2.c": "9cffdec698da0b4a58c08d95310ea8448b16f47c632fd460e80e57e1926a4c5c",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/pwrite.c": "4021319ac89273c4eefa9b6484cad225856483358e3d9ddbf6b878fe5afc13a4",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/pwritev.c": "4afb3e25e72a466f9516bd93e8efbe7c6103ed9a637e1b9dcbb8063c4b2bfc26",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/write.c": "a5b418ee0cf76d9f971a2acfb86e60661f82385f76ef9b20fc5c647a47c4f8c7",
+    "src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/writev.c": "4f7fa2df2607f440915dd8b68a5f99bd53ecbf30901f66e0848561527bb2c488",
+    "src/external/xnu/libsyscall/wrappers/open_dprotected_np.c": "0d47dc6e741ae186699342225a05d9a91dbd644e80a8f39bb161011cf3824ea4"
+  }
+}

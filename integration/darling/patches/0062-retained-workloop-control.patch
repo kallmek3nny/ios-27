@@ -1,0 +1,133 @@
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/kqueue/kevent_id.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/kqueue/kevent_id.h
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/kqueue/kevent_id.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/kqueue/kevent_id.h
+@@ -4,6 +4,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/kqueue/kevent_qos.h>
+ long sys_kevent_id(uint64_t id, const struct kevent_qos_s* changes, int nchanges,
+ 		struct kevent_qos_s* events, int nevents, void* data_out, unsigned long* data_available, unsigned int flags);
++long sys_kqueue_workloop_ctl(unsigned long command, uint64_t options, const void* address, unsigned long size);
+ long darling_workloop_post(uint64_t id, const struct kevent_qos_s* event, uint64_t serial);
+ void darling_workloop_fork_child(void);
+ #endif
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_id.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_id.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_id.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_id.c
+@@ -2,6 +2,8 @@
+  * Native workloop service, following XNU's public kevent_id protocol and
+  * x86sim/darling-xnu 84b524f393341a2c10e4a537e670d7a0f13c2148.
+  * A loop owns its in-flight batch; pending events and sync waiters are bounded.
++ * kqueue_workloop_ctl follows Apple xnu-12377.1.9, bsd/kern/kern_event.c and
++ * bsd/pthread/workqueue_syscalls.h.
+  */
+ #include <darling/emulation/xnu_syscall/bsd/impl/kqueue/kevent_id.h>
+ #include <sys/errno.h>
+@@ -22,6 +24,20 @@
+ #define WL_WAITERS 64
+ #define WL_DEFAULT_PRIORITY 0x8ff
+ #define WL_MANAGER_PRIORITY 0x02000000
++#define WL_CTL_CREATE 1
++#define WL_CTL_DESTROY 2
++#define WL_CTL_SCHED_PRI 0x01
++#define WL_CTL_SCHED_POL 0x02
++#define WL_CTL_CPU_PERCENT 0x04
++#define WL_CTL_WORK_INTERVAL 0x08
++#define WL_CTL_BOUND_THREAD 0x10
++
++struct wl_params {
++	int version, flags;
++	uint64_t id;
++	int sched_pri, sched_pol, cpu_percent, cpu_refillms;
++	uint32_t work_interval;
++} __attribute__((packed));
+ 
+ struct wl_batch {
+ 	uint64_t id;
+@@ -30,7 +46,7 @@
+ _Static_assert(offsetof(struct wl_batch, events) == sizeof(uint64_t), "workloop ID prefix");
+ struct workloop {
+ 	uint64_t id;
+-	bool used, servicing, has_request, request_active;
++	bool used, servicing, has_request, request_active, retained;
+ 	unsigned users;
+ 	uint32_t owner, priority;
+ 	int count, failed;
+@@ -54,7 +70,7 @@
+ 
+ static bool wl_idle(const struct workloop* loop)
+ {
+-	if (loop->users || loop->servicing || loop->has_request || loop->count || loop->owner)
++	if (loop->retained || loop->users || loop->servicing || loop->has_request || loop->count || loop->owner)
+ 		return false;
+ 	for (int i = 0; i < WL_WAITERS; i++)
+ 		if (waiters[i].used && waiters[i].loop == loop->id) return false;
+@@ -71,7 +87,7 @@
+ 	if (!create || !available) return NULL;
+ 	available->id = id;
+ 	available->used = true;
+-	available->servicing = available->has_request = available->request_active = false;
++	available->servicing = available->has_request = available->request_active = available->retained = false;
+ 	available->users = available->owner = 0;
+ 	available->count = available->failed = 0;
+ 	return available;
+@@ -298,6 +314,41 @@
+ 	libsimple_lock_unlock(&wl_lock);
+ 	if (schedule) wl_schedule(loop);
+ }
++long sys_kqueue_workloop_ctl(unsigned long command, uint64_t options, const void* address, unsigned long size)
++{
++	(void)options;
++	struct wl_params params = {0};
++	if (size < sizeof(params.version)) return -EINVAL;
++	if (!address) return -EFAULT;
++	memmove(&params, address, size < sizeof(params) ? size : sizeof(params));
++	if (params.version != (int)size) return -EINVAL;
++	if (command != WL_CTL_CREATE && command != WL_CTL_DESTROY) return 0;
++	if (!params.id) return -EINVAL;
++	if (command == WL_CTL_CREATE) {
++		if (!params.flags ||
++				((params.flags & WL_CTL_SCHED_PRI) && (params.sched_pri < 1 || params.sched_pri > 63)) ||
++				((params.flags & WL_CTL_SCHED_POL) && params.sched_pol != 1 && params.sched_pol != 2 && params.sched_pol != 4) ||
++				((params.flags & WL_CTL_CPU_PERCENT) && (params.cpu_percent <= 0 || params.cpu_percent > 100 ||
++					params.cpu_refillms <= 0 || params.cpu_refillms > 0x00ffffff))) return -EINVAL;
++		// There are no bound servicer threads or work intervals to attach.
++		if (params.flags & (WL_CTL_BOUND_THREAD | WL_CTL_WORK_INTERVAL)) return -ENOTSUP;
++		if (!(params.flags & (WL_CTL_SCHED_PRI | WL_CTL_SCHED_POL | WL_CTL_CPU_PERCENT))) return -EINVAL;
++	}
++	long result = 0;
++	libsimple_lock_lock(&wl_lock);
++	struct workloop* loop = wl_find(params.id, false);
++	bool exists = loop && !wl_idle(loop);
++	if (command == WL_CTL_CREATE) {
++		if (exists) result = -EEXIST;
++		else if (!(loop = wl_find(params.id, true))) result = -ENOMEM;
++		// The scheduling parameters are not applied: servicers stay ordinary workqueue threads.
++		else loop->retained = true;
++	} else if (!exists) result = -ENOENT;
++	else if (!loop->retained) result = -EINVAL;
++	else loop->retained = false;
++	libsimple_lock_unlock(&wl_lock);
++	return result;
++}
+ void darling_workloop_fork_child(void)
+ {
+ 	libsimple_lock_init(&wl_lock);
+@@ -310,4 +361,8 @@
+ {
+ 	return -ENOSYS;
+ }
++long sys_kqueue_workloop_ctl(unsigned long command, uint64_t options, const void* address, unsigned long size)
++{
++	return -ENOSYS;
++}
+ #endif
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+@@ -530,6 +530,7 @@
+ 	[521] = sys_abort_with_payload,
+ 	[524] = sys_setattrlistat,
+ 	[527] = sys_ntp_adjtime,
++	[530] = sys_kqueue_workloop_ctl,
+   [538] = sys_task_inspect_for_pid,
+ 	[539] = sys_task_read_for_pid,
+ 	[540] = sys_preadv,

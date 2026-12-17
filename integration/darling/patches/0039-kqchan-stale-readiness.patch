@@ -1,0 +1,40 @@
+diff --git a/src/linux/machport.c b/src/linux/machport.c
+index 0e46db4..0e0ce71 100644
+--- a/src/linux/machport.c
++++ b/src/linux/machport.c
+@@ -47,7 +47,14 @@ evfilt_machport_copyout(struct kevent64_s *dst, struct knote *src, void *ptr)
+     kevent_int_to_64(&src->kev, dst);
+ 
+ 	// first, read the notification
+-	rv = recv(src->kdata.kn_dupfd, &notification, sizeof(notification), 0);
++	// epoll readiness can be stale by copyout time. Do not block under the kqueue lock.
++	do {
++		rv = recv(src->kdata.kn_dupfd, &notification, sizeof(notification), MSG_DONTWAIT);
++	} while (rv < 0 && errno == EINTR);
++	if (rv < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
++		dst->filter = EVFILT_DROP;
++		return 0;
++	}
+ 	if (rv < 0) {
+ 		dbg_printf("evfilt_machport_copyout() reading notification failed: %d (%s)", errno, strerror(errno));
+ 		return -1;
+diff --git a/src/linux/proc.c b/src/linux/proc.c
+index 7702278..be8a310 100644
+--- a/src/linux/proc.c
++++ b/src/linux/proc.c
+@@ -59,7 +59,14 @@ evfilt_proc_copyout(struct kevent64_s *dst, struct knote *src, void *ptr)
+ 	kevent_int_to_64(&src->kev, dst);
+ 
+ 	// first, read the notification
+-	rv = recv(src->kdata.kn_dupfd, &notification, sizeof(notification), 0);
++	// epoll readiness can be stale by copyout time. Do not block under the kqueue lock.
++	do {
++		rv = recv(src->kdata.kn_dupfd, &notification, sizeof(notification), MSG_DONTWAIT);
++	} while (rv < 0 && errno == EINTR);
++	if (rv < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
++		dst->filter = EVFILT_DROP;
++		return 0;
++	}
+ 	if (rv <= 0) {
+ 		dbg_printf("evfilt_proc_copyout() reading notification failed: %d (%s)", errno, strerror(errno));
+ 		dst->flags |= EV_EOF | EV_ONESHOT;

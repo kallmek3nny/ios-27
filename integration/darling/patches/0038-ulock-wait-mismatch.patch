@@ -1,0 +1,60 @@
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wait.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wait.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wait.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wait.c
+@@ -111,7 +111,7 @@
+ 			// (Also the fallback of 64-bit waits on hosts older than Linux 5.16, which lack
+ 			// futex_waitv: they wait on the low half only, after checking the high half.)
+ 			if (xnu_ulock_op_is_64bit(op) && *(volatile uint32_t*) ((char*) addr + 4) != (uint32_t) (value >> 32))
+-				return 1;
++				return 0;
+ 
+ 			// like xnu's ulock_wait, a cancellation point wait acts on a pending cancel first,
+ 			// and is interrupted (with EINTR) when the thread is marked for cancellation while it waits
+@@ -123,14 +123,11 @@
+ 					value, timeout);
+ 		}
+ 
+-		// unlike ulock_wait(), futex(FUTEX_WAIT) does not return how many
+-		// other threads are now (still) waiting for the lock.
+-		//
+-		// This hack makes userspace believe that there are other pending threads
+-		// and always take the slow path, which is the safe thing to do if
+-		// we are unsure.
+-		if (ret >= 0 || ret == -LINUX_EAGAIN)
+-			ret = 1;
++		// Linux futex waits do not report the number of remaining waiters.
++		// Return success so callers can retry, including dependency waits
++		// that reject positive returns. ulock_wake drains the futex waiters.
++		if (ret == -LINUX_EAGAIN || ret >= 0)
++			ret = 0;
+ 	}
+ 	else
+ 		return -EINVAL;
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wake.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wake.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wake.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wake.c
+@@ -18,19 +18,13 @@
+ 		op == XNU_UL_COMPARE_AND_WAIT_SHARED || op == XNU_UL_UNFAIR_LOCK64_SHARED ||
+ 		op == XNU_UL_COMPARE_AND_WAIT64 || op == XNU_UL_COMPARE_AND_WAIT64_SHARED)
+ 	{
+-		int value;
+-
+-		if (operation & XNU_ULF_WAKE_ALL)
+-			value = INT_MAX;
+-		else if (operation & XNU_ULF_WAKE_THREAD)
+-			value = INT_MAX; // incorrect
+-		else
+-			value = 1;
+-
++		// No remaining-waiter count is available on the futex wait side.
++		// Wake every contender so a new owner cannot leave sleepers behind.
++		// Targeted wake remains a broadcast fallback.
+ 		// A 64-bit wait is queued on both halves of the word (see ulock_wait64()), so waking the
+ 		// address reaches it. The shared operations wait on the process-shared futex key.
+ 		ret = LINUX_SYSCALL(__NR_futex, addr,
+ 			FUTEX_WAKE | (xnu_ulock_op_is_shared(op) ? 0 : FUTEX_PRIVATE_FLAG),
+-			value);
++			INT_MAX);
+ 
+ 		// ulock_wake reports ENOENT when no thread was waiting
+ 		if (ret == 0)

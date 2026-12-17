@@ -1,0 +1,504 @@
+diff --git a/duct-tape/CMakeLists.txt b/duct-tape/CMakeLists.txt
+--- a/duct-tape/CMakeLists.txt
++++ b/duct-tape/CMakeLists.txt
+@@ -421,3 +421,4 @@ endfunction()
+ 
+ dtape_inprocess_test(dtape_voucher_attr_test voucher_attr)
+ dtape_inprocess_test(dtape_host_task_policy_test host_task_policy)
++dtape_inprocess_test(dtape_thread_vm_ipc_test thread_vm_ipc)
+diff --git a/duct-tape/src/memory.c b/duct-tape/src/memory.c
+--- a/duct-tape/src/memory.c
++++ b/duct-tape/src/memory.c
+@@ -1166,8 +1166,63 @@ kern_return_t mach_vm_protect(vm_map_t map, mach_vm_offset_t start, mach_vm_size
+ 	return KERN_SUCCESS;
+ };
+ 
++/*
++ * Purgeable memory is never purged here (nothing can purge it; see
++ * mach_vm_map_external), so any mapped, writable memory behaves like a
++ * purgeable object that stays nonvolatile: setting a state succeeds and
++ * reports VM_PURGABLE_NONVOLATILE as the previous state, and a query reports
++ * VM_PURGABLE_NONVOLATILE. A caller that checks for VM_PURGABLE_EMPTY always
++ * finds its contents intact. Non-purgeable memory is not told apart (XNU
++ * rejects it with KERN_INVALID_ARGUMENT); either way nothing is purged.
++ * The argument, address and protection checks are XNU's
++ * (osfmk/vm/vm_user.c and vm_map.c). This used to abort the server.
++ */
++static kern_return_t dtape_vm_purgable_control(vm_map_t map, mach_vm_offset_t address, vm_purgable_t control, int* state, bool from_user) {
++	dtape_memory_region_info_t region_info;
++
++	if (map == VM_MAP_NULL || state == NULL) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	if (control != VM_PURGABLE_SET_STATE &&
++	    control != VM_PURGABLE_GET_STATE &&
++	    control != VM_PURGABLE_PURGE_ALL &&
++	    control != VM_PURGABLE_SET_STATE_FROM_KERNEL) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	if (control == VM_PURGABLE_SET_STATE_FROM_KERNEL && from_user) {
++		/* not allowed from user-space */
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	if (control == VM_PURGABLE_PURGE_ALL) {
++		// nothing is volatile, so there is nothing to purge
++		return KERN_SUCCESS;
++	}
++
++	if ((control == VM_PURGABLE_SET_STATE || control == VM_PURGABLE_SET_STATE_FROM_KERNEL) &&
++	    (*state & ~(VM_PURGABLE_ALL_MASKS)) != 0) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	if (map->dtape_task == NULL ||
++	    !dtape_hooks->task_get_memory_region_info(map->dtape_task->context, (uintptr_t)address, &region_info)) {
++		// must pass a mapped address
++		return KERN_INVALID_ADDRESS;
++	}
++
++	if ((region_info.protection & dtape_memory_protection_write) == 0) {
++		// XNU: "Can't apply purgable controls to something you can't write."
++		return KERN_PROTECTION_FAILURE;
++	}
++
++	*state = VM_PURGABLE_NONVOLATILE;
++	return KERN_SUCCESS;
++};
++
+ kern_return_t mach_vm_purgable_control(vm_map_t map, mach_vm_offset_t address, vm_purgable_t control, int* state) {
+-	dtape_stub_unsafe();
++	return dtape_vm_purgable_control(map, address, control, state, true);
+ };
+ 
+ kern_return_t mach_vm_read_list(vm_map_t map, mach_vm_read_entry_t data_list, natural_t count) {
+@@ -1654,7 +1709,9 @@ kern_return_t vm_map_page_query_internal(vm_map_t target_map, vm_map_offset_t of
+ };
+ 
+ kern_return_t vm_map_purgable_control(vm_map_t map, vm_map_offset_t address, vm_purgable_t control, int* state) {
+-	dtape_stub_unsafe();
++	// XNU's map-level routine, which the 32-bit vm_purgable_control (vm32_user.c) calls directly:
++	// it does not refuse VM_PURGABLE_SET_STATE_FROM_KERNEL
++	return dtape_vm_purgable_control(map, address, control, state, false);
+ };
+ 
+ kern_return_t vm_map_region(vm_map_t map, vm_map_offset_t* address, vm_map_size_t* size, vm_region_flavor_t flavor, vm_region_info_t info, mach_msg_type_number_t* count, mach_port_t* object_name) {
+diff --git a/duct-tape/src/task.c b/duct-tape/src/task.c
+--- a/duct-tape/src/task.c
++++ b/duct-tape/src/task.c
+@@ -698,7 +698,12 @@ void task_policy_set_deallocate(task_policy_set_t task_policy_set) {
+ };
+ 
+ kern_return_t task_purgable_info(task_t task, task_purgable_info_t* stats) {
+-	dtape_stub_unsafe();
++	// as XNU (osfmk/kern/task.c); nothing is ever volatile here (see memory.c), so every count is zero
++	if (task == TASK_NULL || stats == NULL) {
++		return KERN_INVALID_ARGUMENT;
++	}
++	memset(stats, 0, sizeof(*stats));
++	return KERN_SUCCESS;
+ };
+ 
+ kern_return_t task_register_dyld_image_infos(task_t task, dyld_kernel_image_info_array_t infos_copy, mach_msg_type_number_t infos_len) {
+diff --git a/duct-tape/src/thread.c b/duct-tape/src/thread.c
+--- a/duct-tape/src/thread.c
++++ b/duct-tape/src/thread.c
+@@ -1653,8 +1653,37 @@ kern_return_t thread_policy_set(thread_t thread, thread_policy_flavor_t flavor,
+ 	return KERN_SUCCESS;
+ };
+ 
++/*
++ * thread_set_mach_voucher (thread_act MIG): XNU's logic without the bank
++ * ledger and thread group bookkeeping, which do not exist here
++ * (osfmk/kern/thread.c). It used to abort the server.
++ */
+ kern_return_t thread_set_mach_voucher(thread_t thread, ipc_voucher_t voucher) {
+-	dtape_stub_unsafe();
++	ipc_voucher_t old_voucher;
++
++	if (THREAD_NULL == thread) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	thread_mtx_lock(thread);
++	/*
++	 * Once the thread is started, ith_voucher is read without holding any
++	 * lock, so only the thread itself may change it, or anyone before it starts.
++	 */
++	if (thread != current_thread() && thread->started) {
++		thread_mtx_unlock(thread);
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	ipc_voucher_reference(voucher);
++	old_voucher = thread->ith_voucher;
++	thread->ith_voucher = voucher;
++	thread->ith_voucher_name = MACH_PORT_NULL;
++	thread_mtx_unlock(thread);
++
++	ipc_voucher_release(old_voucher);
++
++	return KERN_SUCCESS;
+ };
+ 
+ kern_return_t thread_set_policy(thread_t thread, processor_set_t pset, policy_t policy, policy_base_t base, mach_msg_type_number_t base_count, policy_limit_t limit, mach_msg_type_number_t limit_count) {
+diff --git a/duct-tape/xnu/osfmk/kern/locks.h b/duct-tape/xnu/osfmk/kern/locks.h
+--- a/duct-tape/xnu/osfmk/kern/locks.h
++++ b/duct-tape/xnu/osfmk/kern/locks.h
+@@ -1124,6 +1124,38 @@ extern void             lck_rw_startup_init(
+ 	STARTUP_ARG(LOCKS_EARLY, STARTUP_RANK_SECOND, lck_attr_startup_init, \
+ 	    &__startup_lck_attr_spec_ ## var)
+ 
++#ifdef __DARLING__
++/*
++ * STARTUP registrations compile to nothing in darlingserver, so these locks
++ * would stay all-zero (and a contended lock would then follow a NULL wait
++ * queue pointer). Initialize them when the server loads instead; duct-tape's
++ * lock initializers take no group or attribute state.
++ */
++#define __DTAPE_STATIC_LOCK_INIT(var, init) \
++	__attribute__((constructor)) static void __dtape_static_lock_init_ ## var(void) { init; }
++
++#define LCK_SPIN_DECLARE_ATTR(var, grp, attr) \
++	lck_spin_t var; \
++	__DTAPE_STATIC_LOCK_INIT(var, lck_spin_init(&var, LCK_GRP_NULL, LCK_ATTR_NULL))
++
++#define LCK_SPIN_DECLARE(var, grp) \
++	LCK_SPIN_DECLARE_ATTR(var, grp, LCK_ATTR_NULL)
++
++#define LCK_MTX_DECLARE_ATTR(var, grp, attr) \
++	lck_mtx_t var; \
++	__DTAPE_STATIC_LOCK_INIT(var, lck_mtx_init(&var, LCK_GRP_NULL, LCK_ATTR_NULL))
++
++#define LCK_MTX_DECLARE(var, grp) \
++	LCK_MTX_DECLARE_ATTR(var, grp, LCK_ATTR_NULL)
++
++#define LCK_MTX_EARLY_DECLARE_ATTR(var, grp, attr) \
++	lck_mtx_ext_t var ## _ext; \
++	lck_mtx_t var; \
++	__DTAPE_STATIC_LOCK_INIT(var, lck_mtx_init(&var, LCK_GRP_NULL, LCK_ATTR_NULL))
++
++#define LCK_MTX_EARLY_DECLARE(var, grp) \
++	LCK_MTX_EARLY_DECLARE_ATTR(var, grp, LCK_ATTR_NULL)
++#else // __DARLING__
+ #define LCK_SPIN_DECLARE_ATTR(var, grp, attr) \
+ 	lck_spin_t var; \
+ 	static __startup_data struct lck_spin_startup_spec \
+@@ -1154,6 +1186,7 @@ extern void             lck_rw_startup_init(
+ 
+ #define LCK_MTX_EARLY_DECLARE(var, grp) \
+ 	LCK_MTX_EARLY_DECLARE_ATTR(var, grp, LCK_ATTR_NULL)
++#endif // __DARLING__
+ 
+ #define LCK_RW_DECLARE_ATTR(var, grp, attr) \
+ 	lck_rw_t var; \
+diff --git a/tests/host/dtape_test_harness.h b/tests/host/dtape_test_harness.h
+--- a/tests/host/dtape_test_harness.h
++++ b/tests/host/dtape_test_harness.h
+@@ -67,16 +67,44 @@ static dtape_eternal_id_t hook_eternal_id(void* ctx) { (void)ctx; return next_et
+ static void hook_void(void) {}
+ static void hook_syscall_return(int code) { (void)code; UNEXPECTED("current_thread_syscall_return"); }
+ static void hook_set_bsd_retval(uint32_t value) { (void)value; }
+-static bool hook_task_read_memory(void* ctx, uintptr_t address, void* buffer, size_t length) { (void)ctx; (void)address; (void)buffer; (void)length; UNEXPECTED("task_read_memory"); return false; }
+-static bool hook_task_write_memory(void* ctx, uintptr_t address, const void* buffer, size_t length) { (void)ctx; (void)address; (void)buffer; (void)length; UNEXPECTED("task_write_memory"); return false; }
++// "user" memory is this process's memory: tests pass their own buffers as guest addresses
++static bool hook_task_read_memory(void* ctx, uintptr_t address, void* buffer, size_t length) { (void)ctx; __builtin_memcpy(buffer, (const void*)address, length); return true; }
++static bool hook_task_write_memory(void* ctx, uintptr_t address, const void* buffer, size_t length) { (void)ctx; __builtin_memcpy((void*)address, buffer, length); return true; }
+ static dtape_task_t* hook_task_lookup(int id, bool id_is_nsid, bool retain) { (void)id; (void)id_is_nsid; (void)retain; return NULL; }
+ static dtape_task_t* hook_task_lookup_eternal(dtape_eternal_id_t eid, bool retain) { (void)eid; (void)retain; return NULL; }
+ static bool hook_task_get_memory_info(void* ctx, dtape_memory_info_t* info) { (void)ctx; (void)info; return false; }
+-static bool hook_task_get_memory_region_info(void* ctx, uintptr_t address, dtape_memory_region_info_t* info) { (void)ctx; (void)address; (void)info; return false; }
++// a test may describe a few fake regions of every task's address space
++typedef struct { uintptr_t start; uint64_t pages; dtape_memory_protection_t protection; } harness_region_t;
++static harness_region_t harness_regions[8];
++static size_t harness_region_count;
++#define HARNESS_PAGE_SIZE 4096
++static bool hook_task_get_memory_region_info(void* ctx, uintptr_t address, dtape_memory_region_info_t* info) {
++	(void)ctx;
++	for (size_t i = 0; i < harness_region_count; ++i) {
++		const harness_region_t* region = &harness_regions[i];
++		if (address >= region->start && address - region->start < region->pages * HARNESS_PAGE_SIZE) {
++			__builtin_memset(info, 0, sizeof(*info));
++			info->start_address = region->start;
++			info->page_count = region->pages;
++			info->protection = region->protection;
++			return true;
++		}
++	}
++	return false;
++}
+ static uintptr_t hook_task_allocate_pages(void* ctx, size_t count, int protection, uintptr_t hint, dtape_memory_flags_t flags) { (void)ctx; (void)count; (void)protection; (void)hint; (void)flags; UNEXPECTED("task_allocate_pages"); return 0; }
+ static int hook_task_free_pages(void* ctx, uintptr_t address, size_t count) { (void)ctx; (void)address; (void)count; UNEXPECTED("task_free_pages"); return -1; }
+ static uintptr_t hook_task_map_file(void* ctx, int fd, size_t count, int protection, uintptr_t hint, size_t offset, dtape_memory_flags_t flags) { (void)ctx; (void)fd; (void)count; (void)protection; (void)hint; (void)offset; (void)flags; UNEXPECTED("task_map_file"); return 0; }
+-static uintptr_t hook_task_get_next_region(void* ctx, uintptr_t address) { (void)ctx; (void)address; return 0; }
++static uintptr_t hook_task_get_next_region(void* ctx, uintptr_t address) {
++	uintptr_t next = 0;
++	(void)ctx;
++	for (size_t i = 0; i < harness_region_count; ++i) {
++		if (harness_regions[i].start > address && (next == 0 || harness_regions[i].start < next)) {
++			next = harness_regions[i].start;
++		}
++	}
++	return next;
++}
+ static bool hook_task_change_protection(void* ctx, uintptr_t address, size_t count, int protection) { (void)ctx; (void)address; (void)count; (void)protection; UNEXPECTED("task_change_protection"); return false; }
+ static bool hook_task_sync_memory(void* ctx, uintptr_t address, size_t size, int flags) { (void)ctx; (void)address; (void)size; (void)flags; UNEXPECTED("task_sync_memory"); return false; }
+ static bool hook_task_port_allowed(void* caller, void* target, dtape_task_port_flavor_t flavor) { (void)caller; (void)target; (void)flavor; return true; }
+diff --git a/tests/host/thread_vm_ipc_test.c b/tests/host/thread_vm_ipc_test.c
+new file mode 100644
+--- /dev/null
++++ b/tests/host/thread_vm_ipc_test.c
+@@ -0,0 +1,251 @@
++// In-process test of the routines patch 0035 stopped from aborting the server
++// (thread_set_mach_voucher, the purgeable-memory controls and
++// task_purgable_info), and of a voucher carried between two tasks by the real
++// mach_msg trap: copyin of the voucher name, send preprocessing, receive
++// postprocessing with MACH_RCV_VOUCHER, and copyout into the receiver.
++
++#include "dtape_test_harness.h"
++#include <darlingserver/duct-tape/task.h>
++#include <darlingserver/duct-tape/thread.h>
++
++#include <kern/host.h>
++#include <kern/task.h>
++#include <kern/thread.h>
++#include <ipc/ipc_port.h>
++#include <ipc/ipc_space.h>
++#include <ipc/ipc_voucher.h>
++#include <mach/mach_traps.h>
++#include <mach/mach_voucher_types.h>
++#include <mach/vm_purgable.h>
++#include <bank/bank_types.h>
++
++kern_return_t host_create_mach_voucher(host_t host, mach_voucher_attr_raw_recipe_array_t recipes, mach_voucher_attr_raw_recipe_size_t recipe_size, ipc_voucher_t* new_voucher);
++kern_return_t mach_voucher_attr_command(ipc_voucher_t voucher, mach_voucher_attr_key_t key, mach_voucher_attr_command_t command, mach_voucher_attr_content_t in_content, mach_voucher_attr_content_size_t in_content_size, mach_voucher_attr_content_t out_content, mach_voucher_attr_content_size_t* out_content_size);
++kern_return_t thread_set_mach_voucher(thread_t thread, ipc_voucher_t voucher);
++kern_return_t thread_get_mach_voucher(thread_act_t thread, mach_voucher_selector_t which, ipc_voucher_t* voucher);
++kern_return_t mach_vm_purgable_control(vm_map_t map, mach_vm_offset_t address, vm_purgable_t control, int* state);
++kern_return_t vm_map_purgable_control(vm_map_t map, vm_map_offset_t address, vm_purgable_t control, int* state);
++kern_return_t task_purgable_info(task_t task, task_purgable_info_t* stats);
++kern_return_t mach_port_allocate(ipc_space_t space, mach_port_right_t right, mach_port_name_t* name);
++kern_return_t mach_port_extract_right(ipc_space_t space, mach_port_name_t name, mach_msg_type_name_t msgt_name, ipc_port_t* poly, mach_msg_type_name_t* poly_poly);
++kern_return_t mach_port_deallocate(ipc_space_t space, mach_port_name_t name);
++kern_return_t mach_port_mod_refs(ipc_space_t space, mach_port_name_t name, mach_port_right_t right, mach_port_delta_t delta);
++
++static ipc_voucher_t task_voucher(void) {
++	mach_voucher_attr_recipe_data_t recipe;
++	ipc_voucher_t voucher = IV_NULL;
++	__builtin_memset(&recipe, 0, sizeof(recipe));
++	recipe.key = MACH_VOUCHER_ATTR_KEY_BANK;
++	recipe.command = MACH_VOUCHER_ATTR_BANK_CREATE;
++	CHECK_KR(host_create_mach_voucher(host_priv_self(), (mach_voucher_attr_raw_recipe_array_t)&recipe, sizeof(recipe), &voucher), KERN_SUCCESS);
++	CHECK(voucher != IV_NULL);
++	return voucher;
++}
++
++static int32_t originator_pid(ipc_voucher_t voucher) {
++	int32_t pid = -1;
++	mach_voucher_attr_content_size_t size = sizeof(pid);
++	CHECK_KR(mach_voucher_attr_command(voucher, MACH_VOUCHER_ATTR_KEY_BANK, BANK_ORIGINATOR_PID, NULL, 0, (mach_voucher_attr_content_t)&pid, &size), KERN_SUCCESS);
++	return pid;
++}
++
++static void test_thread_set_mach_voucher(process_t* a) {
++	ipc_voucher_t voucher = task_voucher();
++	ipc_voucher_t current = IV_NULL;
++	thread_t self = &a->thread->xnu_thread;
++
++	// the current thread may set its own voucher
++	CHECK_KR(thread_set_mach_voucher(self, voucher), KERN_SUCCESS);
++	CHECK_KR(thread_get_mach_voucher(self, 0, &current), KERN_SUCCESS);
++	CHECK(current == voucher);
++	ipc_voucher_release(current);
++
++	// and clear it again
++	CHECK_KR(thread_set_mach_voucher(self, IV_NULL), KERN_SUCCESS);
++	current = voucher;
++	CHECK_KR(thread_get_mach_voucher(self, 0, &current), KERN_SUCCESS);
++	CHECK(current == IV_NULL);
++
++	// another thread only before it starts
++	dtape_thread_t* other = dtape_thread_create(a->task, 101, &a->context);
++	CHECK(other != NULL);
++	thread_t xother = &other->xnu_thread;
++	xother->started = FALSE;
++	CHECK_KR(thread_set_mach_voucher(xother, voucher), KERN_SUCCESS);
++	xother->started = TRUE;
++	CHECK_KR(thread_set_mach_voucher(xother, IV_NULL), KERN_INVALID_ARGUMENT);
++	CHECK(xother->ith_voucher == voucher);
++
++	CHECK_KR(thread_set_mach_voucher(THREAD_NULL, voucher), KERN_INVALID_ARGUMENT);
++
++	ipc_voucher_release(voucher);
++}
++
++static void test_purgable(process_t* a) {
++	vm_map_t map = a->task->xnu_task.map;
++	int state;
++
++	harness_region_count = 0;
++	harness_regions[harness_region_count++] = (harness_region_t){ 0x10000000, 4, dtape_memory_protection_read | dtape_memory_protection_write };
++	harness_regions[harness_region_count++] = (harness_region_t){ 0x20000000, 2, dtape_memory_protection_read };
++
++	// libmalloc's purgeable zone: volatile when free, nonvolatile when reused, never found empty
++	state = VM_PURGABLE_VOLATILE;
++	CHECK_KR(mach_vm_purgable_control(map, 0x10001000, VM_PURGABLE_SET_STATE, &state), KERN_SUCCESS);
++	CHECK(state == VM_PURGABLE_NONVOLATILE);
++	state = VM_PURGABLE_NONVOLATILE;
++	CHECK_KR(mach_vm_purgable_control(map, 0x10003000, VM_PURGABLE_SET_STATE, &state), KERN_SUCCESS);
++	CHECK(state != VM_PURGABLE_EMPTY);
++	state = -1;
++	CHECK_KR(mach_vm_purgable_control(map, 0x10000000, VM_PURGABLE_GET_STATE, &state), KERN_SUCCESS);
++	CHECK(state == VM_PURGABLE_NONVOLATILE);
++	// with volatility group and ordering bits, as libmalloc and CoreAnimation pass them
++	state = VM_PURGABLE_VOLATILE | VM_VOLATILE_GROUP_DEFAULT | VM_PURGABLE_ORDERING_NORMAL;
++	CHECK_KR(mach_vm_purgable_control(map, 0x10002000, VM_PURGABLE_SET_STATE, &state), KERN_SUCCESS);
++
++	// XNU's errors
++	state = VM_PURGABLE_VOLATILE;
++	CHECK_KR(mach_vm_purgable_control(map, 0x30000000, VM_PURGABLE_SET_STATE, &state), KERN_INVALID_ADDRESS);
++	CHECK_KR(mach_vm_purgable_control(map, 0x10004000, VM_PURGABLE_SET_STATE, &state), KERN_INVALID_ADDRESS);
++	CHECK_KR(mach_vm_purgable_control(map, 0x20000000, VM_PURGABLE_SET_STATE, &state), KERN_PROTECTION_FAILURE);
++	CHECK_KR(mach_vm_purgable_control(map, 0x20000000, VM_PURGABLE_GET_STATE, &state), KERN_PROTECTION_FAILURE);
++	state = 0x7fffffff;
++	CHECK_KR(mach_vm_purgable_control(map, 0x10000000, VM_PURGABLE_SET_STATE, &state), KERN_INVALID_ARGUMENT);
++	state = VM_PURGABLE_VOLATILE;
++	CHECK_KR(mach_vm_purgable_control(map, 0x10000000, 7, &state), KERN_INVALID_ARGUMENT);
++	CHECK_KR(mach_vm_purgable_control(VM_MAP_NULL, 0x10000000, VM_PURGABLE_GET_STATE, &state), KERN_INVALID_ARGUMENT);
++	// only the kernel may set the state "from the kernel"; the map-level routine allows it
++	CHECK_KR(mach_vm_purgable_control(map, 0x10000000, VM_PURGABLE_SET_STATE_FROM_KERNEL, &state), KERN_INVALID_ARGUMENT);
++	state = VM_PURGABLE_VOLATILE;
++	CHECK_KR(vm_map_purgable_control(map, 0x10000000, VM_PURGABLE_SET_STATE_FROM_KERNEL, &state), KERN_SUCCESS);
++	state = VM_PURGABLE_VOLATILE;
++	CHECK_KR(vm_map_purgable_control(map, 0x10000000, VM_PURGABLE_SET_STATE, &state), KERN_SUCCESS);
++	CHECK(state == VM_PURGABLE_NONVOLATILE);
++	// purging everything succeeds and purges nothing
++	CHECK_KR(mach_vm_purgable_control(map, 0, VM_PURGABLE_PURGE_ALL, &state), KERN_SUCCESS);
++
++	task_purgable_info_t info;
++	__builtin_memset(&info, 0xff, sizeof(info));
++	CHECK_KR(task_purgable_info(&a->task->xnu_task, &info), KERN_SUCCESS);
++	CHECK(info.lifo_data[0].count == 0 && info.fifo_data[0].size == 0 && info.obsolete_data.count == 0);
++	CHECK_KR(task_purgable_info(TASK_NULL, &info), KERN_INVALID_ARGUMENT);
++
++	harness_region_count = 0;
++}
++
++// guest messages use the user layout of the header (32-bit port names), not
++// the kernel's mach_msg_header_t (port pointers)
++typedef struct {
++	mach_msg_bits_t msgh_bits;
++	mach_msg_size_t msgh_size;
++	mach_port_name_t msgh_remote_port;
++	mach_port_name_t msgh_local_port;
++	mach_port_name_t msgh_voucher_port;
++	mach_msg_id_t msgh_id;
++} user_header_t;
++_Static_assert(sizeof(user_header_t) == 24, "user mach_msg_header_t layout");
++
++typedef struct {
++	user_header_t header;
++	uint8_t trailer[128];
++} message_buffer_t;
++
++static mach_msg_return_t mach_msg_call(void* message, mach_msg_option_t option, mach_msg_size_t send_size, mach_msg_size_t receive_size, mach_port_name_t receive_name) {
++	struct mach_msg_overwrite_trap_args args;
++	__builtin_memset(&args, 0, sizeof(args));
++	args.msg = (user_addr_t)(uintptr_t)message;
++	args.option = option;
++	args.send_size = send_size;
++	args.rcv_size = receive_size;
++	args.rcv_name = receive_name;
++	args.timeout = 0;
++	return mach_msg_overwrite_trap(&args);
++}
++
++static void test_mach_msg_voucher(process_t* a, process_t* b) {
++	ipc_space_t space_a = a->task->xnu_task.itk_space;
++	ipc_space_t space_b = b->task->xnu_task.itk_space;
++	mach_port_name_t receive_name = MACH_PORT_NULL;
++	ipc_port_t port = IP_NULL;
++	mach_msg_type_name_t port_type = 0;
++
++	// B owns a receive right; A gets a send right to it
++	become(b);
++	CHECK_KR(mach_port_allocate(space_b, MACH_PORT_RIGHT_RECEIVE, &receive_name), KERN_SUCCESS);
++	CHECK_KR(mach_port_extract_right(space_b, receive_name, MACH_MSG_TYPE_MAKE_SEND, &port, &port_type), KERN_SUCCESS);
++	become(a);
++	mach_port_name_t send_name = ipc_port_copyout_send(port, space_a);
++	CHECK(MACH_PORT_VALID(send_name));
++
++	// A's task voucher, as a send right in A's space
++	ipc_voucher_t voucher = task_voucher();
++	mach_port_name_t voucher_name = ipc_port_copyout_send(convert_voucher_to_port(voucher), space_a);
++	CHECK(MACH_PORT_VALID(voucher_name));
++
++	for (int round = 0; round < 3; ++round) {
++		message_buffer_t message;
++		__builtin_memset(&message, 0, sizeof(message));
++		message.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, MACH_MSG_TYPE_COPY_SEND, 0);
++		message.header.msgh_size = sizeof(user_header_t);
++		message.header.msgh_remote_port = send_name;
++		message.header.msgh_voucher_port = voucher_name;
++		message.header.msgh_id = 0x766f7563 + round;
++
++		become(a);
++		CHECK_KR(mach_msg_call(&message, MACH_SEND_MSG, sizeof(user_header_t), 0, MACH_PORT_NULL), MACH_MSG_SUCCESS);
++
++		// B receives it with the voucher: an account held by A
++		message_buffer_t received;
++		__builtin_memset(&received, 0, sizeof(received));
++		become(b);
++		CHECK_KR(mach_msg_call(&received, MACH_RCV_MSG | MACH_RCV_VOUCHER | MACH_RCV_TIMEOUT, 0, sizeof(received), receive_name), MACH_MSG_SUCCESS);
++		CHECK(received.header.msgh_id == 0x766f7563 + round);
++		CHECK(received.header.msgh_local_port == receive_name && received.header.msgh_remote_port == MACH_PORT_NULL);
++		CHECK(MACH_MSGH_BITS_VOUCHER(received.header.msgh_bits) == MACH_MSG_TYPE_MOVE_SEND);
++		CHECK(MACH_PORT_VALID(received.header.msgh_voucher_port));
++		ipc_voucher_t at_b = convert_port_name_to_voucher(received.header.msgh_voucher_port);
++		CHECK(at_b != IV_NULL && at_b != voucher);
++		CHECK(originator_pid(at_b) == a->pid);
++		int32_t pids[2] = { 0, 0 };
++		mach_voucher_attr_content_size_t size = sizeof(pids);
++		CHECK_KR(mach_voucher_attr_command(at_b, MACH_VOUCHER_ATTR_KEY_BANK, 5 /* BANK_ORIGINATOR_PROXIMATE_PID */, NULL, 0, (mach_voucher_attr_content_t)pids, &size), KERN_SUCCESS);
++		CHECK(size == sizeof(pids) && pids[0] == a->pid && pids[1] == a->pid);
++		ipc_voucher_release(at_b);
++		CHECK_KR(mach_port_deallocate(space_b, received.header.msgh_voucher_port), KERN_SUCCESS);
++
++		// without MACH_RCV_VOUCHER the voucher is not delivered
++		become(a);
++		CHECK_KR(mach_msg_call(&message, MACH_SEND_MSG, sizeof(user_header_t), 0, MACH_PORT_NULL), MACH_MSG_SUCCESS);
++		__builtin_memset(&received, 0, sizeof(received));
++		become(b);
++		CHECK_KR(mach_msg_call(&received, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(received), receive_name), MACH_MSG_SUCCESS);
++		CHECK(received.header.msgh_voucher_port == MACH_PORT_NULL);
++	}
++
++	// nothing left in the queue
++	message_buffer_t empty;
++	CHECK_KR(mach_msg_call(&empty, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(empty), receive_name), MACH_RCV_TIMED_OUT);
++
++	become(a);
++	CHECK_KR(mach_port_deallocate(space_a, voucher_name), KERN_SUCCESS);
++	CHECK_KR(mach_port_deallocate(space_a, send_name), KERN_SUCCESS);
++	become(b);
++	CHECK_KR(mach_port_mod_refs(space_b, receive_name, MACH_PORT_RIGHT_RECEIVE, -1), KERN_SUCCESS);
++}
++
++int main(void) {
++	process_t a, b;
++
++	harness_boot();
++	process_create(&a, 100);
++	process_create(&b, 200);
++	harness_ready();
++	become(&a);
++
++	test_thread_set_mach_voucher(&a);
++	test_purgable(&a);
++	test_mach_msg_voucher(&a, &b);
++
++	printf("PASS: thread voucher, purgeable controls and voucher messages (%u checks)\n", checks);
++	return 0;
++}

@@ -4,7 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define IOS27_MAX_IMPORTS 128u
+/* Read-only framework inventory: SpringBoard.framework has 228 direct
+ * imports in the inspected iOS 27.0 simulator build. Execution limits and
+ * support remain separate from this bounded observation capacity. */
+#define IOS27_MAX_IMPORTS 512u
 #define IOS27_IMPORT_NAME_MAX 256u
 
 typedef struct {
@@ -38,6 +41,13 @@ typedef struct {
 int ios27_inventory_parse(const uint8_t *input, size_t size,
                           ios27_inventory *out,
                           char *error, size_t error_size);
+
+/* Inventory dependencies from a thin ARM64 header and its load commands,
+ * such as the view returned by ios27_cache_inspect_image. Imports retain
+ * their load-command order. slice_size covers the header and commands. */
+int ios27_inventory_parse_commands(const uint8_t *input, size_t size,
+                                   ios27_inventory *out,
+                                   char *error, size_t error_size);
 
 /* Apple frameworks, a native compositor and SpringBoard are not supported. */
 int ios27_inventory_native_ui_ready(const ios27_inventory *inv);

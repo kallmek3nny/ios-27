@@ -93,8 +93,96 @@
           "done": false
         },
         {
+          "title": "bounded C dyld shared cache reader and slide-info v2/v3/v5 rebasing, cross-checked against the Python audit (phase27b)",
+          "done": true,
+          "evidence": "docs/phase27b-dyld-shared-cache.md",
+          "test": "dyld-shared-cache-crosscheck"
+        },
+        {
+          "title": "native C dyld cache mapping at fixed addresses with in-place slide, no executable pages, /proc/self/maps verified (phase27d)",
+          "done": true,
+          "evidence": "docs/phase27d-cache-mapping.md",
+          "test": "dyld-shared-cache"
+        },
+        {
+          "title": "C export-trie lookup and dyld-style re-export symbol resolution across cached images, cross-checked against the Python resolver (phase27e)",
+          "done": true,
+          "evidence": "docs/phase27e-cache-exports.md",
+          "test": "dyld-shared-cache-crosscheck"
+        },
+        {
+          "title": "standalone image chained imports bound to slid dyld cache addresses through cached reexports, all-or-nothing, cross-checked against the Python bind census (phase27f)",
+          "done": true,
+          "evidence": "docs/phase27f-cache-binding.md",
+          "test": "dyld-shared-cache-crosscheck"
+        },
+        {
+          "title": "C binder detects and refuses imports resolving into zero-filled simulator host-library code, matching the Python audit classification (phase27g)",
+          "done": true,
+          "evidence": "docs/phase27g-host-placeholders.md",
+          "test": "dyld-shared-cache-crosscheck"
+        },
+        {
+          "title": "arm64e authenticated chained binds against the dyld cache signed with process keys, and bound addresses verified inside the live non-executable cache mapping (phase27h)",
+          "done": true,
+          "evidence": "docs/phase27h-signed-live-binding.md",
+          "test": "dyld-shared-cache"
+        },
+        {
+          "title": "self, main-executable, flat and weak-coalesced lookup ordinals bound against the client and its cached dependencies (phase27i)",
+          "done": true,
+          "evidence": "docs/phase27i-special-ordinals.md",
+          "test": "dyld-shared-cache-crosscheck"
+        },
+        {
+          "title": "thread-local chained imports bound to slid __thread_vars TLV descriptors, descriptor placement enforced; TLV runtime not implemented (phase27j)",
+          "done": true,
+          "evidence": "docs/phase27j-tlv-binds.md",
+          "test": "dyld-shared-cache"
+        },
+        {
+          "title": "standalone client loaded beside the live dyld cache mapping with all chained fixups applied at its runtime base, exec withheld, /proc/self/maps verified (phase27k)",
+          "done": true,
+          "evidence": "docs/phase27k-client-load.md",
+          "test": "dyld-shared-cache"
+        },
+        {
+          "title": "uncapped C import census sharing the binder's resolution rules, cross-checked against the Python resolver; real-input comparison tool and opt-in CTest (phase27l)",
+          "done": true,
+          "evidence": "docs/phase27l-import-census.md",
+          "test": "dyld-shared-cache-crosscheck"
+        },
+        {
+          "title": "uncapped chained fixup walk and all-or-nothing apply; cache binding and client loading for images past the 256-entry plan, ADDEND64 imports (phase27m)",
+          "done": true,
+          "evidence": "docs/phase27m-uncapped-binding.md",
+          "test": "dyld-shared-cache"
+        },
+        {
+          "title": "explicit, validated replacements for host-placeholder imports in the C census and uncapped binder, called through bound slots; CLI coverage probe (phase27n)",
+          "done": true,
+          "evidence": "docs/phase27n-placeholder-overrides.md",
+          "test": "dyld-shared-cache"
+        },
+        {
+          "title": "C import census agrees with the Python resolver on real Simulator SpringBoard inputs",
+          "done": false
+        },
+        {
           "title": "arm64e authenticated fixups and abi",
           "done": false
+        },
+        {
+          "title": "compiler-produced arm64e authenticated pointer relocations with transactional process-key signing (phase27a)",
+          "done": true,
+          "evidence": "docs/phase27a-arm64e-pac.md",
+          "test": "arm64e-auth-relocations"
+        },
+        {
+          "title": "arm64e chained fixup formats ARM64E/USERLAND/USERLAND24 decoded and applied with process-key signing on synthetic images (phase27c)",
+          "done": true,
+          "evidence": "docs/phase27c-arm64e-chained-fixups.md",
+          "test": "dyld-chained-arm64e"
         },
         {
           "title": "general real ios framework loading",

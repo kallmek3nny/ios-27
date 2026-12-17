@@ -4,3 +4,11 @@
 *.so
 *.a
 .DS_Store
+__pycache__/
+/android/.gradle/
+/android/.cxx/
+/android/local.properties
+/android/**/build/
+/android/**/.cxx/
+/build-qemu-arm64/
+*.bak-*

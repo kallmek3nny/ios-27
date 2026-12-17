@@ -1,0 +1,1619 @@
+diff --git a/duct-tape/CMakeLists.txt b/duct-tape/CMakeLists.txt
+--- a/duct-tape/CMakeLists.txt
++++ b/duct-tape/CMakeLists.txt
+@@ -288,6 +288,7 @@ add_library(darlingserver_duct_tape STATIC
+ 	src/debug.c
+ 	src/fileport.c
+ 	src/csr.c
++	src/bank.c
+ 
+ 	xnu/libkern/os/refcnt.c
+ 	xnu/libkern/gen/OSAtomicOperations.c
+@@ -339,6 +340,8 @@ add_library(darlingserver_duct_tape STATIC
+ 	xnu/osfmk/ipc/mig_log.c
+ 	xnu/osfmk/ipc/ipc_eventlink.c
+ 
++	xnu/osfmk/voucher/ipc_pthread_priority.c
++
+ 	$<IF:$<STREQUAL:${CMAKE_SYSTEM_PROCESSOR},aarch64>,src/rtclock_arm64.c,xnu/osfmk/i386/rtclock.c>
+ 
+ 	xnu/osfmk/prng/prng_random.c
+@@ -398,3 +401,18 @@ add_dependencies(darlingserver_duct_tape
+ target_link_libraries(darlingserver_duct_tape PUBLIC
+ 	libsimple_darlingserver
+ )
++
++# In-process test of the voucher attribute managers against XNU's voucher code
++# (tests/host/voucher_attr_test.c). It needs this directory's XNU environment,
++# so it is defined here rather than in tests/.
++add_executable(dtape_voucher_attr_test ../tests/host/voucher_attr_test.c)
++target_include_directories(dtape_voucher_attr_test PRIVATE
++	internal-include
++	${CMAKE_CURRENT_BINARY_DIR}/../internal-include
++	../include
++)
++target_link_libraries(dtape_voucher_attr_test PRIVATE darlingserver_duct_tape)
++set_target_properties(dtape_voucher_attr_test PROPERTIES LINKER_LANGUAGE CXX)
++# like darlingserver: drop the unused XNU sections, which reference symbols nothing provides
++target_link_options(dtape_voucher_attr_test PRIVATE -pthread -Wl,--gc-sections)
++add_test(NAME darlingserver_voucher_attrs COMMAND dtape_voucher_attr_test)
+diff --git a/duct-tape/src/bank.c b/duct-tape/src/bank.c
+new file mode 100644
+--- /dev/null
++++ b/duct-tape/src/bank.c
+@@ -0,0 +1,195 @@
++/*
++ * A minimal BANK voucher attribute manager (MACH_VOUCHER_ATTR_KEY_BANK).
++ *
++ * libdispatch creates every process's base voucher with a BANK_CREATE recipe
++ * and treats a failure as fatal ("Could not create task mach voucher"), so the
++ * key must have a manager. XNU's own (osfmk/bank/bank.c) needs ledgers,
++ * thread groups and personas; this one implements the same values and
++ * transitions without any of that state. See bank_policy.h for the values and
++ * for where they differ from XNU's.
++ *
++ * Also here: the bank query used by the strict-reply IPC paths, and the
++ * pthread-priority normalization used by the PTHPRIORITY attribute manager
++ * (osfmk/voucher/ipc_pthread_priority.c).
++ */
++
++#include <darlingserver/duct-tape/stubs.h>
++#include <darlingserver/duct-tape/log.h>
++
++#include <kern/task.h>
++#include <kern/ledger.h>
++#include <ipc/ipc_voucher.h>
++#include <mach/mach_voucher_types.h>
++#include <bank/bank_types.h>
++#include <voucher/ipc_pthread_priority_internal.h>
++#include <pthread/priority_private.h>
++#include <mach/thread_policy.h>
++
++#include "bank_policy.h"
++
++_Static_assert(DTAPE_BANK_KR_SUCCESS == KERN_SUCCESS, "kern_return_t");
++_Static_assert(DTAPE_BANK_KR_NO_SPACE == KERN_NO_SPACE, "kern_return_t");
++_Static_assert(DTAPE_BANK_KR_INVALID_ARGUMENT == KERN_INVALID_ARGUMENT, "kern_return_t");
++_Static_assert(DTAPE_BANK_KR_RESOURCE_SHORTAGE == KERN_RESOURCE_SHORTAGE, "kern_return_t");
++_Static_assert(DTAPE_BANK_KR_NO_ACCESS == KERN_NO_ACCESS, "kern_return_t");
++_Static_assert(DTAPE_BANK_KR_INVALID_VALUE == KERN_INVALID_VALUE, "kern_return_t");
++_Static_assert(DTAPE_BANK_KR_INVALID_CAPABILITY == KERN_INVALID_CAPABILITY, "kern_return_t");
++_Static_assert(DTAPE_BANK_KR_INVALID_OBJECT == KERN_INVALID_OBJECT, "kern_return_t");
++_Static_assert(DTAPE_BANK_CMD_AUTO_REDEEM == MACH_VOUCHER_ATTR_AUTO_REDEEM, "recipe command");
++_Static_assert(DTAPE_BANK_CMD_SEND_PREPROCESS == MACH_VOUCHER_ATTR_SEND_PREPROCESS, "recipe command");
++_Static_assert(DTAPE_BANK_CMD_REDEEM == MACH_VOUCHER_ATTR_REDEEM, "recipe command");
++_Static_assert(DTAPE_BANK_CMD_BANK_NULL == MACH_VOUCHER_ATTR_BANK_NULL, "recipe command");
++_Static_assert(DTAPE_BANK_CMD_CREATE == MACH_VOUCHER_ATTR_BANK_CREATE, "recipe command");
++_Static_assert(DTAPE_BANK_CMD_MODIFY_PERSONA == MACH_VOUCHER_ATTR_BANK_MODIFY_PERSONA, "recipe command");
++_Static_assert(DTAPE_BANK_ACTION_ORIGINATOR_PID == BANK_ORIGINATOR_PID, "bank action");
++_Static_assert(DTAPE_BANK_ACTION_PERSONA_TOKEN == BANK_PERSONA_TOKEN, "bank action");
++_Static_assert(DTAPE_BANK_ACTION_PERSONA_ID == BANK_PERSONA_ID, "bank action");
++_Static_assert(DTAPE_BANK_BOOLEAN_SIZE == sizeof(boolean_t), "boolean_t");
++_Static_assert(DTAPE_BANK_PERSONA_TOKEN_SIZE == sizeof(struct persona_token), "persona token");
++_Static_assert(DTAPE_BANK_CONTENT_SIZE == MACH_VOUCHER_BANK_CONTENT_SIZE, "content size");
++_Static_assert(sizeof(dtape_bank_value_t) == sizeof(mach_voucher_attr_value_handle_t), "value handle");
++
++static ipc_voucher_attr_control_t dtape_bank_voucher_attr_control;
++
++static kern_return_t dtape_bank_release_value(ipc_voucher_attr_manager_t manager, mach_voucher_attr_key_t key, mach_voucher_attr_value_handle_t value, mach_voucher_attr_value_reference_t sync);
++static kern_return_t dtape_bank_get_value(ipc_voucher_attr_manager_t manager, mach_voucher_attr_key_t key, mach_voucher_attr_recipe_command_t command, mach_voucher_attr_value_handle_array_t prev_values, mach_msg_type_number_t prev_value_count, mach_voucher_attr_content_t recipe, mach_voucher_attr_content_size_t recipe_size, mach_voucher_attr_value_handle_t* out_value, mach_voucher_attr_value_flags_t* out_flags, ipc_voucher_t* out_value_voucher);
++static kern_return_t dtape_bank_extract_content(ipc_voucher_attr_manager_t manager, mach_voucher_attr_key_t key, mach_voucher_attr_value_handle_array_t values, mach_msg_type_number_t value_count, mach_voucher_attr_recipe_command_t* out_command, mach_voucher_attr_content_t out_recipe, mach_voucher_attr_content_size_t* in_out_recipe_size);
++static kern_return_t dtape_bank_command(ipc_voucher_attr_manager_t manager, mach_voucher_attr_key_t key, mach_voucher_attr_value_handle_array_t values, mach_msg_type_number_t value_count, mach_voucher_attr_command_t command, mach_voucher_attr_content_t in_content, mach_voucher_attr_content_size_t in_content_size, mach_voucher_attr_content_t out_content, mach_voucher_attr_content_size_t* out_content_size);
++static void dtape_bank_release(ipc_voucher_attr_manager_t manager);
++
++static const struct ipc_voucher_attr_manager dtape_bank_manager = {
++	.ivam_release_value   = dtape_bank_release_value,
++	.ivam_get_value       = dtape_bank_get_value,
++	.ivam_extract_content = dtape_bank_extract_content,
++	.ivam_command         = dtape_bank_command,
++	.ivam_release         = dtape_bank_release,
++	// like XNU's manager: values are made explicit on send and redeemed on receipt
++	.ivam_flags           = (IVAM_FLAGS_SUPPORT_SEND_PREPROCESS | IVAM_FLAGS_SUPPORT_RECEIVE_POSTPROCESS),
++};
++
++static int32_t dtape_bank_current_pid(void) {
++	task_t task = current_task();
++	return (task == TASK_NULL) ? 0 : (int32_t)task_pid(task);
++};
++
++static kern_return_t dtape_bank_check_result(int result, const char* operation, const mach_voucher_attr_value_handle_t* values, mach_msg_type_number_t value_count) {
++	if (result == DTAPE_BANK_KR_BOGUS_VALUE) {
++		// only this manager creates values, so this is memory corruption (XNU panics too)
++		panic("darlingserver bank: bogus value in %s (%u values, first 0x%llx)", operation, value_count, value_count > 0 ? (unsigned long long)values[0] : 0ULL);
++	}
++	return (kern_return_t)result;
++};
++
++static kern_return_t dtape_bank_release_value(ipc_voucher_attr_manager_t manager, mach_voucher_attr_key_t key, mach_voucher_attr_value_handle_t value, mach_voucher_attr_value_reference_t sync) {
++	assert(manager == &dtape_bank_manager);
++	assert(key == MACH_VOUCHER_ATTR_KEY_BANK);
++	// the voucher system never releases the default or the persistent default task value
++	assert(value != DTAPE_BANK_DEFAULT_VALUE && value != DTAPE_BANK_DEFAULT_TASK_VALUE);
++	(void)manager;
++	(void)key;
++	(void)value;
++	(void)sync;
++
++	// values carry no state, so a release can never race with a new reference
++	return KERN_SUCCESS;
++};
++
++static kern_return_t dtape_bank_get_value(ipc_voucher_attr_manager_t manager, mach_voucher_attr_key_t key, mach_voucher_attr_recipe_command_t command, mach_voucher_attr_value_handle_array_t prev_values, mach_msg_type_number_t prev_value_count, mach_voucher_attr_content_t recipe, mach_voucher_attr_content_size_t recipe_size, mach_voucher_attr_value_handle_t* out_value, mach_voucher_attr_value_flags_t* out_flags, ipc_voucher_t* out_value_voucher) {
++	dtape_bank_value_t value = DTAPE_BANK_DEFAULT_VALUE;
++	bool persist = false;
++	kern_return_t kr;
++
++	assert(manager == &dtape_bank_manager);
++	assert(key == MACH_VOUCHER_ATTR_KEY_BANK);
++	(void)manager;
++	(void)key;
++	(void)recipe;
++	(void)recipe_size;
++
++	// never an out voucher
++	*out_value_voucher = IPC_VOUCHER_NULL;
++	*out_flags = MACH_VOUCHER_ATTR_VALUE_FLAGS_NONE;
++
++	kr = dtape_bank_check_result(dtape_bank_policy_get_value(command, prev_values, prev_value_count, dtape_bank_current_pid(), &value, &persist), "get_value", prev_values, prev_value_count);
++	if (kr == KERN_SUCCESS) {
++		*out_value = value;
++		if (persist) {
++			*out_flags = MACH_VOUCHER_ATTR_VALUE_FLAGS_PERSIST;
++		}
++	}
++	return kr;
++};
++
++static kern_return_t dtape_bank_extract_content(ipc_voucher_attr_manager_t manager, mach_voucher_attr_key_t key, mach_voucher_attr_value_handle_array_t values, mach_msg_type_number_t value_count, mach_voucher_attr_recipe_command_t* out_command, mach_voucher_attr_content_t out_recipe, mach_voucher_attr_content_size_t* in_out_recipe_size) {
++	uint32_t command = MACH_VOUCHER_ATTR_BANK_NULL;
++	kern_return_t kr;
++
++	assert(manager == &dtape_bank_manager);
++	assert(key == MACH_VOUCHER_ATTR_KEY_BANK);
++	(void)manager;
++	(void)key;
++
++	kr = dtape_bank_check_result(dtape_bank_policy_describe(values, value_count, dtape_bank_current_pid(), (char*)out_recipe, in_out_recipe_size, &command), "extract_content", values, value_count);
++	if (kr == KERN_SUCCESS && *in_out_recipe_size > 0) {
++		*out_command = command;
++	}
++	return kr;
++};
++
++static kern_return_t dtape_bank_command(ipc_voucher_attr_manager_t manager, mach_voucher_attr_key_t key, mach_voucher_attr_value_handle_array_t values, mach_msg_type_number_t value_count, mach_voucher_attr_command_t command, mach_voucher_attr_content_t in_content, mach_voucher_attr_content_size_t in_content_size, mach_voucher_attr_content_t out_content, mach_voucher_attr_content_size_t* out_content_size) {
++	assert(manager == &dtape_bank_manager);
++	assert(key == MACH_VOUCHER_ATTR_KEY_BANK);
++	(void)manager;
++	(void)key;
++	(void)in_content;
++	(void)in_content_size;
++
++	return dtape_bank_check_result(dtape_bank_policy_command(command, values, value_count, dtape_bank_current_pid(), out_content, out_content_size), "command", values, value_count);
++};
++
++static void dtape_bank_release(ipc_voucher_attr_manager_t manager) {
++	assert(manager == &dtape_bank_manager);
++	(void)manager;
++};
++
++void dtape_bank_init(void) {
++	kern_return_t kr = ipc_register_well_known_mach_voucher_attr_manager(&dtape_bank_manager, DTAPE_BANK_DEFAULT_VALUE, MACH_VOUCHER_ATTR_KEY_BANK, &dtape_bank_voucher_attr_control);
++	if (kr != KERN_SUCCESS) {
++		panic("BANK subsystem initialization failed: %d", kr);
++	}
++};
++
++/*
++ * Used by the strict-reply checks in ipc_kmsg.c. There are no bank ledgers or
++ * thread groups, and no process has a persona: XNU reports PERSONA_ID_NONE
++ * for such a process, which ipc_kmsg.c treats as "no persona context".
++ */
++kern_return_t bank_get_bank_ledger_thread_group_and_persona(ipc_voucher_t voucher, ledger_t* bankledger, struct thread_group** banktg, uint32_t* persona_id) {
++	(void)voucher;
++	if (bankledger != NULL) {
++		*bankledger = LEDGER_NULL;
++	}
++	if (banktg != NULL) {
++		*banktg = NULL;
++	}
++	if (persona_id != NULL) {
++		*persona_id = DTAPE_BANK_PERSONA_ID_NONE;
++	}
++	return KERN_SUCCESS;
++};
++
++/*
++ * From XNU's bsd/pthread/pthread_priority.c: keeps only the QoS class and
++ * relative priority of a priority sent in a PTHPRIORITY voucher attribute.
++ */
++pthread_priority_compact_t _pthread_priority_normalize_for_ipc(pthread_priority_t pp) {
++	if (_pthread_priority_has_qos(pp)) {
++		int relpri = _pthread_priority_relpri(pp);
++		// QOS_MIN_RELATIVE_PRIORITY in <sys/qos.h>, which duct-tape does not import
++		if (relpri > 0 || relpri < THREAD_QOS_MIN_TIER_IMPORTANCE) {
++			pp |= _PTHREAD_PRIORITY_PRIORITY_MASK;
++		}
++		return (pthread_priority_compact_t)(pp & (_PTHREAD_PRIORITY_QOS_CLASS_MASK | _PTHREAD_PRIORITY_PRIORITY_MASK));
++	}
++	return _pthread_unspecified_priority();
++};
+diff --git a/duct-tape/src/bank_policy.h b/duct-tape/src/bank_policy.h
+new file mode 100644
+--- /dev/null
++++ b/duct-tape/src/bank_policy.h
+@@ -0,0 +1,484 @@
++/*
++ * Value policy of darlingserver's BANK voucher attribute manager (bank.c).
++ *
++ * XNU's bank manager (osfmk/bank/bank.c) gives every process a bank task and
++ * every <holder, merchant> pair a bank account, so that the CPU time and energy
++ * of work done for another process can be billed to the process it came from.
++ * darlingserver has no ledgers, thread groups or personas, so this manager
++ * keeps no state: each value is a self-describing 64-bit handle.
++ *
++ *   0                          BANK_DEFAULT_VALUE: no bank attribute
++ *   1                          BANK_DEFAULT_TASK_VALUE: "the current task"
++ *                              (persistent, like XNU's)
++ *   TASK(pid)                  an explicit task, attached by send preprocessing
++ *   ACCOUNT(holder, merchant)  work that came from `holder`, redeemed by
++ *                              `merchant`
++ *
++ * The transitions are those of XNU's bank_get_value() for a system without
++ * personas in which every task may propagate its originator (XNU allows this
++ * for platform binaries). With no state behind a value there is nothing to
++ * release, so releasing always succeeds and races with new references are
++ * harmless.
++ *
++ * Deliberate differences from XNU:
++ *   - an account does not record a secure originator or proximate process
++ *     separate from its holder;
++ *   - BANK_PERSONA_TOKEN fails with KERN_INVALID_OBJECT for every value (XNU
++ *     does this for task values), because there is no persona to report, and
++ *     BANK_PERSONA_ID reports PERSONA_ID_NONE;
++ *   - BANK_ORIGINATOR_PROXIMATE_PID (newer XNU) reports the holder as the
++ *     proximate process of an account, which XNU's is only for the first hop;
++ *     BANK_PERSONA_ADOPT_ANY (newer XNU) reports that no persona may be adopted;
++ *   - MACH_VOUCHER_ATTR_BANK_MODIFY_PERSONA is refused with KERN_NO_ACCESS
++ *     (XNU's result without the persona-modify entitlement);
++ *   - a pid that cannot be encoded (never a real Linux pid) drops the bank
++ *     attribute in send preprocessing and auto-redeem rather than failing:
++ *     XNU's IPC paths assert that those commands succeed.
++ *
++ * This header needs only the freestanding <stdbool.h>, <stddef.h> and
++ * <stdint.h>, so that the host tests can include it directly.
++ */
++
++#ifndef _DARLINGSERVER_DUCT_TAPE_BANK_POLICY_H_
++#define _DARLINGSERVER_DUCT_TAPE_BANK_POLICY_H_
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++typedef uint64_t dtape_bank_value_t;
++
++#define DTAPE_BANK_DEFAULT_VALUE      ((dtape_bank_value_t)0)
++#define DTAPE_BANK_DEFAULT_TASK_VALUE ((dtape_bank_value_t)1)
++
++/* tag in bits 63-62; pids in bits 29-0 (holder) and 59-30 (merchant) */
++#define DTAPE_BANK_TAG_SHIFT   62
++#define DTAPE_BANK_TAG_MASK    ((dtape_bank_value_t)3 << DTAPE_BANK_TAG_SHIFT)
++#define DTAPE_BANK_TAG_TASK    ((dtape_bank_value_t)1 << DTAPE_BANK_TAG_SHIFT)
++#define DTAPE_BANK_TAG_ACCOUNT ((dtape_bank_value_t)2 << DTAPE_BANK_TAG_SHIFT)
++#define DTAPE_BANK_PID_BITS    30
++#define DTAPE_BANK_PID_MAX     ((int32_t)((1u << DTAPE_BANK_PID_BITS) - 1))
++#define DTAPE_BANK_PID_MASK    ((dtape_bank_value_t)DTAPE_BANK_PID_MAX)
++#define DTAPE_BANK_MERCHANT_SHIFT DTAPE_BANK_PID_BITS
++
++/* XNU's kern_return_t values (checked against <mach/kern_return.h> in bank.c) */
++#define DTAPE_BANK_KR_SUCCESS            0
++#define DTAPE_BANK_KR_NO_SPACE           3
++#define DTAPE_BANK_KR_INVALID_ARGUMENT   4
++#define DTAPE_BANK_KR_RESOURCE_SHORTAGE  6
++#define DTAPE_BANK_KR_NO_ACCESS          8
++#define DTAPE_BANK_KR_INVALID_VALUE      18
++#define DTAPE_BANK_KR_INVALID_CAPABILITY 20
++#define DTAPE_BANK_KR_INVALID_OBJECT     29
++/* not a kern_return_t: a value this policy never produces (XNU panics) */
++#define DTAPE_BANK_KR_BOGUS_VALUE        (-1)
++
++/* recipe commands (<mach/mach_voucher_types.h>, <bank/bank_types.h>) */
++#define DTAPE_BANK_CMD_AUTO_REDEEM     4u
++#define DTAPE_BANK_CMD_SEND_PREPROCESS 5u
++#define DTAPE_BANK_CMD_REDEEM          10u
++#define DTAPE_BANK_CMD_BANK_NULL       601u
++#define DTAPE_BANK_CMD_CREATE          610u
++#define DTAPE_BANK_CMD_MODIFY_PERSONA  611u
++
++/* mach_voucher_attr_command() actions (<bank/bank_types.h>) */
++#define DTAPE_BANK_ACTION_ORIGINATOR_PID 1u
++#define DTAPE_BANK_ACTION_PERSONA_TOKEN  2u
++#define DTAPE_BANK_ACTION_PERSONA_ID     3u
++/* added by newer XNU (osfmk/bank/bank_types.h) */
++#define DTAPE_BANK_ACTION_PERSONA_ADOPT_ANY        4u
++#define DTAPE_BANK_ACTION_ORIGINATOR_PROXIMATE_PID 5u
++/* sizeof(boolean_t) in XNU on arm64 and x86_64 */
++#define DTAPE_BANK_BOOLEAN_SIZE 4u
++
++#define DTAPE_BANK_PERSONA_ID_NONE  UINT32_MAX
++/* sizeof(struct persona_token): two 48-byte struct proc_persona_info */
++#define DTAPE_BANK_PERSONA_TOKEN_SIZE 96u
++/* MACH_VOUCHER_BANK_CONTENT_SIZE */
++#define DTAPE_BANK_CONTENT_SIZE 500u
++
++typedef enum dtape_bank_kind {
++	dtape_bank_kind_default,
++	dtape_bank_kind_default_task,
++	dtape_bank_kind_task,
++	dtape_bank_kind_account,
++	dtape_bank_kind_bogus,
++} dtape_bank_kind_t;
++
++static inline bool dtape_bank_pid_encodable(int32_t pid) {
++	return pid > 0 && pid <= DTAPE_BANK_PID_MAX;
++}
++
++/* 0 (the default value) if the pid cannot be encoded */
++static inline dtape_bank_value_t dtape_bank_task_value(int32_t pid) {
++	if (!dtape_bank_pid_encodable(pid)) {
++		return DTAPE_BANK_DEFAULT_VALUE;
++	}
++	return DTAPE_BANK_TAG_TASK | (dtape_bank_value_t)pid;
++}
++
++/* 0 (the default value) if either pid cannot be encoded */
++static inline dtape_bank_value_t dtape_bank_account_value(int32_t holder, int32_t merchant) {
++	if (!dtape_bank_pid_encodable(holder) || !dtape_bank_pid_encodable(merchant)) {
++		return DTAPE_BANK_DEFAULT_VALUE;
++	}
++	return DTAPE_BANK_TAG_ACCOUNT
++		| ((dtape_bank_value_t)merchant << DTAPE_BANK_MERCHANT_SHIFT)
++		| (dtape_bank_value_t)holder;
++}
++
++/*
++ * Classifies a value. For a task the holder is its pid; for an account the
++ * holder and merchant are filled in. The default task value has no pid of its
++ * own (it means whichever task is current), so nothing is filled in for it.
++ */
++static inline dtape_bank_kind_t dtape_bank_decode(dtape_bank_value_t value, int32_t* holder, int32_t* merchant) {
++	int32_t h;
++	int32_t m;
++
++	if (value == DTAPE_BANK_DEFAULT_VALUE) {
++		return dtape_bank_kind_default;
++	}
++	if (value == DTAPE_BANK_DEFAULT_TASK_VALUE) {
++		return dtape_bank_kind_default_task;
++	}
++
++	switch (value & DTAPE_BANK_TAG_MASK) {
++		case DTAPE_BANK_TAG_TASK:
++			if ((value & ~(DTAPE_BANK_TAG_MASK | DTAPE_BANK_PID_MASK)) != 0) {
++				return dtape_bank_kind_bogus;
++			}
++			h = (int32_t)(value & DTAPE_BANK_PID_MASK);
++			if (!dtape_bank_pid_encodable(h)) {
++				return dtape_bank_kind_bogus;
++			}
++			if (holder) {
++				*holder = h;
++			}
++			return dtape_bank_kind_task;
++
++		case DTAPE_BANK_TAG_ACCOUNT:
++			if ((value & ~(DTAPE_BANK_TAG_MASK | (DTAPE_BANK_PID_MASK << DTAPE_BANK_MERCHANT_SHIFT) | DTAPE_BANK_PID_MASK)) != 0) {
++				return dtape_bank_kind_bogus;
++			}
++			h = (int32_t)(value & DTAPE_BANK_PID_MASK);
++			m = (int32_t)((value >> DTAPE_BANK_MERCHANT_SHIFT) & DTAPE_BANK_PID_MASK);
++			if (!dtape_bank_pid_encodable(h) || !dtape_bank_pid_encodable(m)) {
++				return dtape_bank_kind_bogus;
++			}
++			if (holder) {
++				*holder = h;
++			}
++			if (merchant) {
++				*merchant = m;
++			}
++			return dtape_bank_kind_account;
++
++		default:
++			return dtape_bank_kind_bogus;
++	}
++}
++
++/*
++ * The result of bank_get_value() for `command`, given the previous values of
++ * the attribute and the pid of the task executing the recipe. On success,
++ * `*out_value` is the new value and `*out_persist` says whether the voucher
++ * system must keep it forever (MACH_VOUCHER_ATTR_VALUE_FLAGS_PERSIST).
++ */
++static inline int dtape_bank_policy_get_value(uint32_t command, const dtape_bank_value_t* prev_values, uint32_t prev_value_count, int32_t current_pid, dtape_bank_value_t* out_value, bool* out_persist) {
++	*out_value = DTAPE_BANK_DEFAULT_VALUE;
++	*out_persist = false;
++
++	switch (command) {
++		case DTAPE_BANK_CMD_CREATE:
++			/* the persistent default task value, as in XNU; send preprocessing turns it into an explicit task */
++			*out_value = DTAPE_BANK_DEFAULT_TASK_VALUE;
++			*out_persist = true;
++			return DTAPE_BANK_KR_SUCCESS;
++
++		case DTAPE_BANK_CMD_MODIFY_PERSONA:
++			for (uint32_t i = 0; i < prev_value_count; ++i) {
++				switch (dtape_bank_decode(prev_values[i], NULL, NULL)) {
++					case dtape_bank_kind_default:
++					case dtape_bank_kind_default_task:
++						continue;
++					case dtape_bank_kind_bogus:
++						return DTAPE_BANK_KR_BOGUS_VALUE;
++					default:
++						/* XNU requires com.apple.private.persona.modify here */
++						return DTAPE_BANK_KR_NO_ACCESS;
++				}
++			}
++			return DTAPE_BANK_KR_SUCCESS;
++
++		case DTAPE_BANK_CMD_AUTO_REDEEM:
++			/* the receiver becomes the merchant of an account held by the sender */
++			for (uint32_t i = 0; i < prev_value_count; ++i) {
++				int32_t holder = 0;
++				switch (dtape_bank_decode(prev_values[i], &holder, NULL)) {
++					case dtape_bank_kind_default:
++					case dtape_bank_kind_default_task:
++						/* should not arrive through IPC; XNU skips it too */
++						continue;
++					case dtape_bank_kind_bogus:
++						return DTAPE_BANK_KR_BOGUS_VALUE;
++					default:
++						break;
++				}
++				if (holder == current_pid) {
++					/* redeemed by the task it came from */
++					*out_value = DTAPE_BANK_DEFAULT_TASK_VALUE;
++					*out_persist = true;
++					return DTAPE_BANK_KR_SUCCESS;
++				}
++				/* the default value (no attribute) if a pid cannot be encoded */
++				*out_value = dtape_bank_account_value(holder, current_pid);
++				return DTAPE_BANK_KR_SUCCESS;
++			}
++			return DTAPE_BANK_KR_SUCCESS;
++
++		case DTAPE_BANK_CMD_SEND_PREPROCESS:
++			/* the sender attaches an explicit identity before the value leaves the task */
++			for (uint32_t i = 0; i < prev_value_count; ++i) {
++				int32_t holder = 0;
++				switch (dtape_bank_decode(prev_values[i], &holder, NULL)) {
++					case dtape_bank_kind_default:
++						continue;
++					case dtape_bank_kind_default_task:
++						holder = current_pid;
++						break;
++					case dtape_bank_kind_bogus:
++						return DTAPE_BANK_KR_BOGUS_VALUE;
++					default:
++						break;
++				}
++				/* the default value (no attribute) if a pid cannot be encoded */
++				if (holder == current_pid) {
++					*out_value = dtape_bank_task_value(current_pid);
++				} else {
++					*out_value = dtape_bank_account_value(holder, current_pid);
++				}
++				return DTAPE_BANK_KR_SUCCESS;
++			}
++			return DTAPE_BANK_KR_SUCCESS;
++
++		case DTAPE_BANK_CMD_REDEEM:
++			/* only the merchant may adopt an account; a task value only by its own task */
++			for (uint32_t i = 0; i < prev_value_count; ++i) {
++				int32_t holder = 0;
++				int32_t merchant = 0;
++				switch (dtape_bank_decode(prev_values[i], &holder, &merchant)) {
++					case dtape_bank_kind_default:
++						continue;
++					case dtape_bank_kind_default_task:
++						*out_value = DTAPE_BANK_DEFAULT_TASK_VALUE;
++						*out_persist = true;
++						return DTAPE_BANK_KR_SUCCESS;
++					case dtape_bank_kind_task:
++						if (holder != current_pid) {
++							return DTAPE_BANK_KR_INVALID_CAPABILITY;
++						}
++						*out_value = DTAPE_BANK_DEFAULT_TASK_VALUE;
++						*out_persist = true;
++						return DTAPE_BANK_KR_SUCCESS;
++					case dtape_bank_kind_account:
++						if (merchant != current_pid) {
++							return DTAPE_BANK_KR_INVALID_CAPABILITY;
++						}
++						*out_value = prev_values[i];
++						return DTAPE_BANK_KR_SUCCESS;
++					case dtape_bank_kind_bogus:
++					default:
++						return DTAPE_BANK_KR_BOGUS_VALUE;
++				}
++			}
++			return DTAPE_BANK_KR_SUCCESS;
++
++		default:
++			return DTAPE_BANK_KR_INVALID_ARGUMENT;
++	}
++}
++
++static inline uint32_t dtape_bank_append(char* buffer, uint32_t length, uint32_t capacity, const char* text) {
++	while (*text != '\0' && length + 1 < capacity) {
++		buffer[length++] = *text++;
++	}
++	buffer[length] = '\0';
++	return length;
++}
++
++static inline uint32_t dtape_bank_append_unsigned(char* buffer, uint32_t length, uint32_t capacity, uint32_t number) {
++	char digits[11];
++	uint32_t count = 0;
++	do {
++		digits[count++] = (char)('0' + (number % 10));
++		number /= 10;
++	} while (number != 0);
++	while (count > 0 && length + 1 < capacity) {
++		buffer[length++] = digits[--count];
++	}
++	buffer[length] = '\0';
++	return length;
++}
++
++static inline uint32_t dtape_bank_append_signed(char* buffer, uint32_t length, uint32_t capacity, int32_t number) {
++	if (number < 0) {
++		length = dtape_bank_append(buffer, length, capacity, "-");
++		return dtape_bank_append_unsigned(buffer, length, capacity, (uint32_t)0 - (uint32_t)number);
++	}
++	return dtape_bank_append_unsigned(buffer, length, capacity, (uint32_t)number);
++}
++
++/*
++ * bank_extract_content(): XNU's human-readable description of the first
++ * non-default value. `*in_out_size` is the buffer size on entry and the
++ * description's size (including its terminator) on success.
++ */
++static inline int dtape_bank_policy_describe(const dtape_bank_value_t* values, uint32_t value_count, int32_t current_pid, char* out, uint32_t* in_out_size, uint32_t* out_command) {
++	for (uint32_t i = 0; i < value_count && *in_out_size > 0; ++i) {
++		char text[DTAPE_BANK_CONTENT_SIZE];
++		uint32_t length = 0;
++		int32_t holder = 0;
++		int32_t merchant = 0;
++		dtape_bank_kind_t kind = dtape_bank_decode(values[i], &holder, &merchant);
++
++		if (kind == dtape_bank_kind_default) {
++			continue;
++		}
++		if (kind == dtape_bank_kind_bogus) {
++			return DTAPE_BANK_KR_BOGUS_VALUE;
++		}
++		if (DTAPE_BANK_CONTENT_SIZE > *in_out_size) {
++			*in_out_size = 0;
++			return DTAPE_BANK_KR_NO_SPACE;
++		}
++
++		if (kind == dtape_bank_kind_account) {
++			length = dtape_bank_append(text, length, sizeof(text), " Bank Account linking holder pid ");
++			length = dtape_bank_append_signed(text, length, sizeof(text), holder);
++			length = dtape_bank_append(text, length, sizeof(text), " with merchant pid ");
++			length = dtape_bank_append_signed(text, length, sizeof(text), merchant);
++			length = dtape_bank_append(text, length, sizeof(text), ", originator PID/persona: ");
++			length = dtape_bank_append_signed(text, length, sizeof(text), holder);
++			length = dtape_bank_append(text, length, sizeof(text), ", ");
++			length = dtape_bank_append_unsigned(text, length, sizeof(text), DTAPE_BANK_PERSONA_ID_NONE);
++			length = dtape_bank_append(text, length, sizeof(text), " and proximate PID/persona: ");
++			length = dtape_bank_append_signed(text, length, sizeof(text), holder);
++			length = dtape_bank_append(text, length, sizeof(text), ", ");
++			length = dtape_bank_append_unsigned(text, length, sizeof(text), DTAPE_BANK_PERSONA_ID_NONE);
++			length = dtape_bank_append(text, length, sizeof(text), "\n");
++		} else {
++			if (kind == dtape_bank_kind_default_task) {
++				holder = current_pid;
++			}
++			length = dtape_bank_append(text, length, sizeof(text), " Bank Context for a pid ");
++			length = dtape_bank_append_signed(text, length, sizeof(text), holder);
++			length = dtape_bank_append(text, length, sizeof(text), "\n");
++		}
++
++		for (uint32_t j = 0; j <= length; ++j) {
++			out[j] = text[j];
++		}
++		*out_command = DTAPE_BANK_CMD_BANK_NULL;
++		*in_out_size = length + 1;
++		return DTAPE_BANK_KR_SUCCESS;
++	}
++
++	*in_out_size = 0;
++	return DTAPE_BANK_KR_SUCCESS;
++}
++
++static inline void dtape_bank_store32(uint8_t* out, uint32_t value) {
++	/* host byte order, like XNU's memcpy of an int */
++	for (uint32_t i = 0; i < sizeof(value); ++i) {
++		out[i] = ((const uint8_t*)&value)[i];
++	}
++}
++
++/*
++ * bank_command(): the BANK_ORIGINATOR_PID, BANK_PERSONA_TOKEN, BANK_PERSONA_ID,
++ * BANK_PERSONA_ADOPT_ANY and BANK_ORIGINATOR_PROXIMATE_PID queries of
++ * mach_voucher_attr_command().
++ */
++static inline int dtape_bank_policy_command(uint32_t action, const dtape_bank_value_t* values, uint32_t value_count, int32_t current_pid, uint8_t* out, uint32_t* in_out_size) {
++	uint32_t needed;
++
++	switch (action) {
++		case DTAPE_BANK_ACTION_ORIGINATOR_PID:
++			needed = sizeof(int32_t);
++			break;
++		case DTAPE_BANK_ACTION_PERSONA_TOKEN:
++			needed = DTAPE_BANK_PERSONA_TOKEN_SIZE;
++			break;
++		case DTAPE_BANK_ACTION_PERSONA_ID:
++			needed = sizeof(uint32_t);
++			break;
++		case DTAPE_BANK_ACTION_PERSONA_ADOPT_ANY:
++			needed = DTAPE_BANK_BOOLEAN_SIZE;
++			break;
++		case DTAPE_BANK_ACTION_ORIGINATOR_PROXIMATE_PID:
++			needed = 2 * sizeof(int32_t);
++			break;
++		default:
++			return DTAPE_BANK_KR_INVALID_ARGUMENT;
++	}
++
++	if (needed > *in_out_size) {
++		*in_out_size = 0;
++		return DTAPE_BANK_KR_NO_SPACE;
++	}
++
++	if (action == DTAPE_BANK_ACTION_PERSONA_ADOPT_ANY) {
++		/* a property of the current task, not of the values: no task may adopt any persona */
++		dtape_bank_store32(out, 0);
++		*in_out_size = DTAPE_BANK_BOOLEAN_SIZE;
++		return DTAPE_BANK_KR_SUCCESS;
++	}
++
++	for (uint32_t i = 0; i < value_count; ++i) {
++		int32_t holder = 0;
++		dtape_bank_kind_t kind = dtape_bank_decode(values[i], &holder, NULL);
++
++		if (kind == dtape_bank_kind_default) {
++			continue;
++		}
++		if (kind == dtape_bank_kind_bogus) {
++			*in_out_size = 0;
++			return DTAPE_BANK_KR_BOGUS_VALUE;
++		}
++		if (kind == dtape_bank_kind_default_task) {
++			holder = current_pid;
++		}
++
++		switch (action) {
++			case DTAPE_BANK_ACTION_ORIGINATOR_PID:
++				/* the holder: the process the work came from */
++				dtape_bank_store32(out, (uint32_t)holder);
++				*in_out_size = sizeof(int32_t);
++				return DTAPE_BANK_KR_SUCCESS;
++
++			case DTAPE_BANK_ACTION_PERSONA_TOKEN:
++				/* XNU's answer for a task value; there is no persona to report for an account */
++				*in_out_size = 0;
++				return DTAPE_BANK_KR_INVALID_OBJECT;
++
++			case DTAPE_BANK_ACTION_ORIGINATOR_PROXIMATE_PID:
++				/* a task value has no proximate process (-1); an account's is taken to be its holder */
++				dtape_bank_store32(out, (uint32_t)holder);
++				dtape_bank_store32(out + sizeof(int32_t), (kind == dtape_bank_kind_account) ? (uint32_t)holder : UINT32_MAX);
++				*in_out_size = 2 * sizeof(int32_t);
++				return DTAPE_BANK_KR_SUCCESS;
++
++			default: /* DTAPE_BANK_ACTION_PERSONA_ID */
++				dtape_bank_store32(out, DTAPE_BANK_PERSONA_ID_NONE);
++				*in_out_size = sizeof(uint32_t);
++				return DTAPE_BANK_KR_SUCCESS;
++		}
++	}
++
++	/* no value to answer from */
++	*in_out_size = 0;
++	return DTAPE_BANK_KR_INVALID_VALUE;
++}
++
++#endif // _DARLINGSERVER_DUCT_TAPE_BANK_POLICY_H_
+diff --git a/duct-tape/src/init.c b/duct-tape/src/init.c
+--- a/duct-tape/src/init.c
++++ b/duct-tape/src/init.c
+@@ -33,6 +33,8 @@ void ipc_init(void);
+ void mig_init(void);
+ void host_notify_init(void);
+ void user_data_attr_manager_init(void);
++void dtape_bank_init(void);
++void ipc_pthread_priority_init(void);
+ void ipc_voucher_init(void);
+ void mach_init_activity_id(void);
+ 
+@@ -106,6 +108,13 @@ void dtape_init(const dtape_hooks_t* hooks) {
+ 	dtape_log_debug("user_data_attr_manager_init");
+ 	user_data_attr_manager_init();
+ 
++	// libdispatch creates each process's base voucher from a BANK recipe
++	dtape_log_debug("dtape_bank_init");
++	dtape_bank_init();
++
++	dtape_log_debug("ipc_pthread_priority_init");
++	ipc_pthread_priority_init();
++
+ 	dtape_log_debug("waitq_bootstrap");
+ 	waitq_bootstrap();
+ 
+diff --git a/duct-tape/src/stubs.c b/duct-tape/src/stubs.c
+--- a/duct-tape/src/stubs.c
++++ b/duct-tape/src/stubs.c
+@@ -87,11 +87,6 @@ void panic(const char* message, ...) {
+ 	abort();
+ };
+ 
+-kern_return_t bank_get_bank_ledger_thread_group_and_persona(ipc_voucher_t voucher, ledger_t* bankledger, struct thread_group** banktg, uint32_t* persona_id) {
+-	dtape_stub();
+-	return KERN_FAILURE;
+-};
+-
+ int cpu_number(void) {
+ 	dtape_stub_safe();
+ 	return 0;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -29,6 +29,11 @@ endforeach()
+ 
+ dserver_host_test(workqueue_inline SOURCES ${host}/workqueue_inline_test.cpp)
+ 
++# the BANK voucher attribute manager's value policy (duct-tape/src/bank_policy.h)
++dserver_host_test(bank_policy SOURCES ${host}/bank_policy_test.c)
++target_include_directories(dserver_bank_policy_test PRIVATE ${root}/duct-tape/src)
++target_compile_options(dserver_bank_policy_test PRIVATE -std=c11 -Wall -Wextra -Werror)
++
+ dserver_host_test(logging TEMP_DIR SOURCES ${host}/logging_test.cpp ${root}/src/logging.cpp)
+ # stand-in server, process and thread headers, ahead of the real ones
+ target_include_directories(dserver_logging_test BEFORE PRIVATE ${host}/logging-stubs)
+diff --git a/tests/host/bank_policy_test.c b/tests/host/bank_policy_test.c
+new file mode 100644
+--- /dev/null
++++ b/tests/host/bank_policy_test.c
+@@ -0,0 +1,429 @@
++// Host test of the BANK voucher attribute manager's value policy
++// (duct-tape/src/bank_policy.h): encodings, the recipe-command transitions
++// that bank.c hands to XNU's voucher system, the content description and the
++// mach_voucher_attr_command() queries, plus randomized IPC hand-off chains.
++
++#include "bank_policy.h"
++
++#include <inttypes.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static unsigned checks;
++
++#define CHECK(cond) do { \
++	++checks; \
++	if (!(cond)) { \
++		fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #cond); \
++		exit(1); \
++	} \
++} while (0)
++
++typedef struct {
++	int kr;
++	dtape_bank_value_t value;
++	bool persist;
++} result_t;
++
++static result_t get_value(uint32_t command, const dtape_bank_value_t* prev, uint32_t count, int32_t pid) {
++	result_t r;
++	r.value = 0x5a5a5a5a5a5a5a5aULL;
++	r.persist = true;
++	r.kr = dtape_bank_policy_get_value(command, prev, count, pid, &r.value, &r.persist);
++	return r;
++}
++
++static result_t get1(uint32_t command, dtape_bank_value_t prev, int32_t pid) {
++	return get_value(command, &prev, 1, pid);
++}
++
++// what XNU's voucher system does with a value on one IPC hop:
++// send preprocessing in the sender, then auto-redeem in the receiver
++static dtape_bank_value_t hop(dtape_bank_value_t value, int32_t sender, int32_t receiver) {
++	result_t sent = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, value, sender);
++	CHECK(sent.kr == DTAPE_BANK_KR_SUCCESS);
++	CHECK(!sent.persist);
++	result_t received = get1(DTAPE_BANK_CMD_AUTO_REDEEM, sent.value, receiver);
++	CHECK(received.kr == DTAPE_BANK_KR_SUCCESS);
++	return received.value;
++}
++
++static int32_t originator(dtape_bank_value_t value, int32_t pid) {
++	uint8_t out[8] = {0};
++	uint32_t size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_ORIGINATOR_PID, &value, 1, pid, out, &size) == DTAPE_BANK_KR_SUCCESS);
++	CHECK(size == sizeof(int32_t));
++	int32_t result;
++	memcpy(&result, out, sizeof(result));
++	return result;
++}
++
++static void test_encoding(void) {
++	int32_t holder = -1;
++	int32_t merchant = -1;
++
++	CHECK(dtape_bank_decode(DTAPE_BANK_DEFAULT_VALUE, &holder, &merchant) == dtape_bank_kind_default);
++	CHECK(dtape_bank_decode(DTAPE_BANK_DEFAULT_TASK_VALUE, &holder, &merchant) == dtape_bank_kind_default_task);
++	CHECK(holder == -1 && merchant == -1);
++
++	const int32_t pids[] = { 1, 2, 501, 32767, 32768, 4194304, DTAPE_BANK_PID_MAX };
++	for (size_t i = 0; i < sizeof(pids) / sizeof(pids[0]); ++i) {
++		dtape_bank_value_t task = dtape_bank_task_value(pids[i]);
++		CHECK(task != DTAPE_BANK_DEFAULT_VALUE && task != DTAPE_BANK_DEFAULT_TASK_VALUE);
++		holder = 0;
++		CHECK(dtape_bank_decode(task, &holder, NULL) == dtape_bank_kind_task);
++		CHECK(holder == pids[i]);
++		for (size_t j = 0; j < sizeof(pids) / sizeof(pids[0]); ++j) {
++			dtape_bank_value_t account = dtape_bank_account_value(pids[i], pids[j]);
++			CHECK(account != task);
++			holder = merchant = 0;
++			CHECK(dtape_bank_decode(account, &holder, &merchant) == dtape_bank_kind_account);
++			CHECK(holder == pids[i] && merchant == pids[j]);
++			// distinct pairs get distinct handles (the voucher system deduplicates by handle)
++			CHECK(account != dtape_bank_account_value(pids[j], pids[i]) || i == j);
++		}
++	}
++
++	// pids that cannot be encoded
++	const int32_t bad[] = { 0, -1, INT32_MIN, DTAPE_BANK_PID_MAX + 1, INT32_MAX };
++	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
++		CHECK(!dtape_bank_pid_encodable(bad[i]));
++		CHECK(dtape_bank_task_value(bad[i]) == DTAPE_BANK_DEFAULT_VALUE);
++		CHECK(dtape_bank_account_value(bad[i], 7) == DTAPE_BANK_DEFAULT_VALUE);
++		CHECK(dtape_bank_account_value(7, bad[i]) == DTAPE_BANK_DEFAULT_VALUE);
++	}
++
++	// handles this policy never produces
++	const dtape_bank_value_t bogus[] = {
++		2, 0x1234, DTAPE_BANK_TAG_MASK, DTAPE_BANK_TAG_MASK | 5,
++		DTAPE_BANK_TAG_TASK, DTAPE_BANK_TAG_TASK | ((dtape_bank_value_t)1 << 40) | 5,
++		DTAPE_BANK_TAG_TASK | ((dtape_bank_value_t)1 << 30) | 5,
++		DTAPE_BANK_TAG_ACCOUNT, DTAPE_BANK_TAG_ACCOUNT | 5, DTAPE_BANK_TAG_ACCOUNT | ((dtape_bank_value_t)5 << 30),
++		DTAPE_BANK_TAG_ACCOUNT | ((dtape_bank_value_t)1 << 60) | ((dtape_bank_value_t)5 << 30) | 5,
++		UINT64_MAX,
++	};
++	for (size_t i = 0; i < sizeof(bogus) / sizeof(bogus[0]); ++i) {
++		CHECK(dtape_bank_decode(bogus[i], &holder, &merchant) == dtape_bank_kind_bogus);
++	}
++}
++
++static void test_create(void) {
++	// libdispatch's task voucher recipe: no previous values
++	result_t r = get_value(DTAPE_BANK_CMD_CREATE, NULL, 0, 100);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS);
++	CHECK(r.value == DTAPE_BANK_DEFAULT_TASK_VALUE && r.persist);
++
++	// previous values do not matter
++	dtape_bank_value_t prev[] = { dtape_bank_account_value(5, 6), dtape_bank_task_value(7) };
++	r = get_value(DTAPE_BANK_CMD_CREATE, prev, 2, 100);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_TASK_VALUE && r.persist);
++
++	// a pid that cannot be encoded can still create its task voucher
++	r = get_value(DTAPE_BANK_CMD_CREATE, NULL, 0, 0);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_TASK_VALUE);
++}
++
++static void test_send_preprocess(void) {
++	const int32_t a = 100, b = 200, c = 300;
++
++	// the task voucher leaves the sender as an explicit task value
++	result_t r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, DTAPE_BANK_DEFAULT_TASK_VALUE, a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_task_value(a) && !r.persist);
++
++	// the sender's own task value is unchanged
++	r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, dtape_bank_task_value(a), a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_task_value(a));
++
++	// another task's value (e.g. a voucher received as a port descriptor) becomes an account
++	r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, dtape_bank_task_value(b), a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_account_value(b, a));
++
++	// forwarding an account keeps its holder; the forwarder becomes the merchant
++	r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, dtape_bank_account_value(a, b), b);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_account_value(a, b));
++	r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, dtape_bank_account_value(a, b), c);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_account_value(a, c));
++
++	// an account held by the sender itself goes back to being its task value
++	r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, dtape_bank_account_value(a, b), a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_task_value(a));
++
++	// no bank value: nothing to do
++	r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, DTAPE_BANK_DEFAULT_VALUE, a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_VALUE && !r.persist);
++	r = get_value(DTAPE_BANK_CMD_SEND_PREPROCESS, NULL, 0, a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_VALUE);
++
++	// the first non-default value decides
++	dtape_bank_value_t prev[] = { DTAPE_BANK_DEFAULT_VALUE, dtape_bank_task_value(b), dtape_bank_task_value(c) };
++	r = get_value(DTAPE_BANK_CMD_SEND_PREPROCESS, prev, 3, a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_account_value(b, a));
++
++	// a sender whose pid cannot be encoded loses the attribute: the IPC path asserts success
++	r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, DTAPE_BANK_DEFAULT_TASK_VALUE, DTAPE_BANK_PID_MAX + 1);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_VALUE && !r.persist);
++	r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, dtape_bank_task_value(7), -5);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_VALUE);
++
++	r = get1(DTAPE_BANK_CMD_SEND_PREPROCESS, DTAPE_BANK_TAG_MASK | 1, a);
++	CHECK(r.kr == DTAPE_BANK_KR_BOGUS_VALUE);
++}
++
++static void test_auto_redeem(void) {
++	const int32_t a = 100, b = 200, c = 300;
++
++	// the receiver becomes the merchant of an account held by the sender
++	result_t r = get1(DTAPE_BANK_CMD_AUTO_REDEEM, dtape_bank_task_value(a), b);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_account_value(a, b) && !r.persist);
++
++	r = get1(DTAPE_BANK_CMD_AUTO_REDEEM, dtape_bank_account_value(a, b), c);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_account_value(a, c));
++
++	// sent to itself, or back to the task it came from: the persistent default task value
++	r = get1(DTAPE_BANK_CMD_AUTO_REDEEM, dtape_bank_task_value(a), a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_TASK_VALUE && r.persist);
++	r = get1(DTAPE_BANK_CMD_AUTO_REDEEM, dtape_bank_account_value(a, c), a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_TASK_VALUE && r.persist);
++
++	// default values never arrive through IPC; XNU skips them
++	r = get1(DTAPE_BANK_CMD_AUTO_REDEEM, DTAPE_BANK_DEFAULT_TASK_VALUE, b);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_VALUE && !r.persist);
++	dtape_bank_value_t prev[] = { DTAPE_BANK_DEFAULT_TASK_VALUE, dtape_bank_task_value(a) };
++	r = get_value(DTAPE_BANK_CMD_AUTO_REDEEM, prev, 2, b);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_account_value(a, b));
++
++	r = get1(DTAPE_BANK_CMD_AUTO_REDEEM, dtape_bank_task_value(a), 0);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_VALUE && !r.persist);
++
++	r = get1(DTAPE_BANK_CMD_AUTO_REDEEM, DTAPE_BANK_TAG_TASK, b);
++	CHECK(r.kr == DTAPE_BANK_KR_BOGUS_VALUE);
++}
++
++static void test_redeem(void) {
++	const int32_t a = 100, b = 200, c = 300;
++
++	result_t r = get1(DTAPE_BANK_CMD_REDEEM, DTAPE_BANK_DEFAULT_TASK_VALUE, a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_TASK_VALUE && r.persist);
++
++	r = get1(DTAPE_BANK_CMD_REDEEM, dtape_bank_task_value(a), a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_TASK_VALUE && r.persist);
++	r = get1(DTAPE_BANK_CMD_REDEEM, dtape_bank_task_value(a), b);
++	CHECK(r.kr == DTAPE_BANK_KR_INVALID_CAPABILITY);
++
++	// only the merchant may adopt an account
++	r = get1(DTAPE_BANK_CMD_REDEEM, dtape_bank_account_value(a, b), b);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == dtape_bank_account_value(a, b) && !r.persist);
++	r = get1(DTAPE_BANK_CMD_REDEEM, dtape_bank_account_value(a, b), c);
++	CHECK(r.kr == DTAPE_BANK_KR_INVALID_CAPABILITY);
++	r = get1(DTAPE_BANK_CMD_REDEEM, dtape_bank_account_value(a, b), a);
++	CHECK(r.kr == DTAPE_BANK_KR_INVALID_CAPABILITY);
++
++	r = get_value(DTAPE_BANK_CMD_REDEEM, NULL, 0, a);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_VALUE);
++	r = get1(DTAPE_BANK_CMD_REDEEM, 42, a);
++	CHECK(r.kr == DTAPE_BANK_KR_BOGUS_VALUE);
++}
++
++static void test_other_commands(void) {
++	result_t r = get1(DTAPE_BANK_CMD_MODIFY_PERSONA, DTAPE_BANK_DEFAULT_TASK_VALUE, 100);
++	CHECK(r.kr == DTAPE_BANK_KR_SUCCESS && r.value == DTAPE_BANK_DEFAULT_VALUE);
++	r = get1(DTAPE_BANK_CMD_MODIFY_PERSONA, dtape_bank_task_value(100), 100);
++	CHECK(r.kr == DTAPE_BANK_KR_NO_ACCESS);
++	r = get1(DTAPE_BANK_CMD_MODIFY_PERSONA, dtape_bank_account_value(100, 200), 200);
++	CHECK(r.kr == DTAPE_BANK_KR_NO_ACCESS);
++
++	const uint32_t unknown[] = { 0, 1, 2, 3, 6, 7, 8, 9, 11, DTAPE_BANK_CMD_BANK_NULL, 612, UINT32_MAX };
++	for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); ++i) {
++		r = get1(unknown[i], dtape_bank_task_value(100), 100);
++		CHECK(r.kr == DTAPE_BANK_KR_INVALID_ARGUMENT);
++	}
++}
++
++static void test_describe(void) {
++	char out[DTAPE_BANK_CONTENT_SIZE + 16];
++	uint32_t size;
++	uint32_t command;
++	dtape_bank_value_t value;
++
++	value = DTAPE_BANK_DEFAULT_TASK_VALUE;
++	size = sizeof(out);
++	command = 0;
++	CHECK(dtape_bank_policy_describe(&value, 1, 4242, out, &size, &command) == DTAPE_BANK_KR_SUCCESS);
++	CHECK(strcmp(out, " Bank Context for a pid 4242\n") == 0);
++	CHECK(size == strlen(out) + 1 && command == DTAPE_BANK_CMD_BANK_NULL);
++
++	value = dtape_bank_task_value(7);
++	size = DTAPE_BANK_CONTENT_SIZE;
++	CHECK(dtape_bank_policy_describe(&value, 1, 4242, out, &size, &command) == DTAPE_BANK_KR_SUCCESS);
++	CHECK(strcmp(out, " Bank Context for a pid 7\n") == 0);
++
++	value = dtape_bank_account_value(DTAPE_BANK_PID_MAX, 12);
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_describe(&value, 1, 12, out, &size, &command) == DTAPE_BANK_KR_SUCCESS);
++	CHECK(strcmp(out, " Bank Account linking holder pid 1073741823 with merchant pid 12, originator PID/persona: 1073741823, 4294967295 and proximate PID/persona: 1073741823, 4294967295\n") == 0);
++	CHECK(size == strlen(out) + 1);
++
++	// XNU wants room for a whole description
++	value = dtape_bank_task_value(7);
++	size = DTAPE_BANK_CONTENT_SIZE - 1;
++	CHECK(dtape_bank_policy_describe(&value, 1, 1, out, &size, &command) == DTAPE_BANK_KR_NO_SPACE);
++	CHECK(size == 0);
++
++	// nothing to describe
++	dtape_bank_value_t defaults[] = { DTAPE_BANK_DEFAULT_VALUE, DTAPE_BANK_DEFAULT_VALUE };
++	size = sizeof(out);
++	command = 0;
++	CHECK(dtape_bank_policy_describe(defaults, 2, 1, out, &size, &command) == DTAPE_BANK_KR_SUCCESS);
++	CHECK(size == 0 && command == 0);
++
++	value = DTAPE_BANK_TAG_MASK;
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_describe(&value, 1, 1, out, &size, &command) == DTAPE_BANK_KR_BOGUS_VALUE);
++}
++
++static void test_queries(void) {
++	uint8_t out[DTAPE_BANK_PERSONA_TOKEN_SIZE + 8];
++	uint32_t size;
++	uint32_t word;
++	dtape_bank_value_t value;
++
++	CHECK(originator(DTAPE_BANK_DEFAULT_TASK_VALUE, 55) == 55);
++	CHECK(originator(dtape_bank_task_value(66), 55) == 66);
++	CHECK(originator(dtape_bank_account_value(77, 55), 55) == 77);
++
++	value = dtape_bank_task_value(66);
++	size = sizeof(int32_t) - 1;
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_ORIGINATOR_PID, &value, 1, 1, out, &size) == DTAPE_BANK_KR_NO_SPACE);
++	CHECK(size == 0);
++
++	// no persona state: XNU's answer for a task value
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_PERSONA_TOKEN, &value, 1, 1, out, &size) == DTAPE_BANK_KR_INVALID_OBJECT);
++	CHECK(size == 0);
++	value = dtape_bank_account_value(77, 55);
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_PERSONA_TOKEN, &value, 1, 55, out, &size) == DTAPE_BANK_KR_INVALID_OBJECT);
++	size = DTAPE_BANK_PERSONA_TOKEN_SIZE - 1;
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_PERSONA_TOKEN, &value, 1, 55, out, &size) == DTAPE_BANK_KR_NO_SPACE);
++	CHECK(size == 0);
++
++	size = sizeof(uint32_t);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_PERSONA_ID, &value, 1, 55, out, &size) == DTAPE_BANK_KR_SUCCESS);
++	memcpy(&word, out, sizeof(word));
++	CHECK(size == sizeof(uint32_t) && word == DTAPE_BANK_PERSONA_ID_NONE);
++
++	// no value to answer from
++	value = DTAPE_BANK_DEFAULT_VALUE;
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_ORIGINATOR_PID, &value, 1, 1, out, &size) == DTAPE_BANK_KR_INVALID_VALUE);
++	CHECK(size == 0);
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_PERSONA_ID, NULL, 0, 1, out, &size) == DTAPE_BANK_KR_INVALID_VALUE);
++
++	// newer XNU: BANK_ORIGINATOR_PROXIMATE_PID gives {originator, proximate}
++	int32_t pids[2];
++	value = DTAPE_BANK_DEFAULT_TASK_VALUE;
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_ORIGINATOR_PROXIMATE_PID, &value, 1, 55, out, &size) == DTAPE_BANK_KR_SUCCESS);
++	memcpy(pids, out, sizeof(pids));
++	CHECK(size == sizeof(pids) && pids[0] == 55 && pids[1] == -1);
++	value = dtape_bank_task_value(66);
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_ORIGINATOR_PROXIMATE_PID, &value, 1, 55, out, &size) == DTAPE_BANK_KR_SUCCESS);
++	memcpy(pids, out, sizeof(pids));
++	CHECK(pids[0] == 66 && pids[1] == -1);
++	value = dtape_bank_account_value(77, 55);
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_ORIGINATOR_PROXIMATE_PID, &value, 1, 55, out, &size) == DTAPE_BANK_KR_SUCCESS);
++	memcpy(pids, out, sizeof(pids));
++	CHECK(pids[0] == 77 && pids[1] == 77);
++	size = 2 * sizeof(int32_t) - 1;
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_ORIGINATOR_PROXIMATE_PID, &value, 1, 55, out, &size) == DTAPE_BANK_KR_NO_SPACE);
++	CHECK(size == 0);
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_ORIGINATOR_PROXIMATE_PID, NULL, 0, 55, out, &size) == DTAPE_BANK_KR_INVALID_VALUE);
++	CHECK(size == 0);
++
++	// newer XNU: BANK_PERSONA_ADOPT_ANY is FALSE, whatever the values (even none)
++	for (int with_value = 0; with_value <= 1; ++with_value) {
++		value = dtape_bank_account_value(77, 55);
++		memset(out, 0xff, sizeof(out));
++		size = sizeof(out);
++		CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_PERSONA_ADOPT_ANY, &value, (uint32_t)with_value, 55, out, &size) == DTAPE_BANK_KR_SUCCESS);
++		memcpy(&word, out, sizeof(word));
++		CHECK(size == DTAPE_BANK_BOOLEAN_SIZE && word == 0);
++	}
++	size = DTAPE_BANK_BOOLEAN_SIZE - 1;
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_PERSONA_ADOPT_ANY, &value, 1, 55, out, &size) == DTAPE_BANK_KR_NO_SPACE);
++	CHECK(size == 0);
++
++	// unknown actions leave the size alone, as in XNU
++	value = DTAPE_BANK_DEFAULT_VALUE;
++	size = 17;
++	CHECK(dtape_bank_policy_command(0, &value, 1, 1, out, &size) == DTAPE_BANK_KR_INVALID_ARGUMENT);
++	CHECK(dtape_bank_policy_command(6, &value, 1, 1, out, &size) == DTAPE_BANK_KR_INVALID_ARGUMENT);
++	CHECK(size == 17);
++
++	value = DTAPE_BANK_TAG_ACCOUNT;
++	size = sizeof(out);
++	CHECK(dtape_bank_policy_command(DTAPE_BANK_ACTION_ORIGINATOR_PID, &value, 1, 1, out, &size) == DTAPE_BANK_KR_BOGUS_VALUE);
++}
++
++// Randomized chains of IPC hops between a few processes. Invariants:
++// the originator never changes; every hop's result can be redeemed by its
++// receiver and by nobody else; the value always decodes.
++static void test_random_chains(void) {
++	uint64_t state = 0x9e3779b97f4a7c15ULL;
++	const int32_t pids[] = { 1, 2, 501, 4096, 32768, DTAPE_BANK_PID_MAX };
++	const size_t count = sizeof(pids) / sizeof(pids[0]);
++
++	for (int chain = 0; chain < 20000; ++chain) {
++		state = state * 6364136223846793005ULL + 1442695040888963407ULL;
++		int32_t origin = pids[(state >> 33) % count];
++		int32_t holder_pid = origin;
++		// the originator's own task voucher
++		dtape_bank_value_t value = get_value(DTAPE_BANK_CMD_CREATE, NULL, 0, origin).value;
++		int length = 1 + (int)((state >> 13) % 8);
++
++		for (int step = 0; step < length; ++step) {
++			state = state * 6364136223846793005ULL + 1442695040888963407ULL;
++			int32_t receiver = pids[(state >> 29) % count];
++			value = hop(value, holder_pid, receiver);
++			holder_pid = receiver;
++
++			int32_t h = 0, m = 0;
++			dtape_bank_kind_t kind = dtape_bank_decode(value, &h, &m);
++			if (receiver == origin) {
++				CHECK(value == DTAPE_BANK_DEFAULT_TASK_VALUE);
++			} else {
++				CHECK(kind == dtape_bank_kind_account);
++				CHECK(h == origin && m == receiver);
++			}
++			CHECK(originator(value, receiver) == origin);
++
++			// the receiver can adopt it; another process cannot
++			result_t redeemed = get1(DTAPE_BANK_CMD_REDEEM, value, receiver);
++			CHECK(redeemed.kr == DTAPE_BANK_KR_SUCCESS);
++			CHECK(redeemed.value == value);
++			int32_t other = pids[(receiver == pids[0]) ? 1 : 0];
++			if (value != DTAPE_BANK_DEFAULT_TASK_VALUE && other != receiver) {
++				CHECK(get1(DTAPE_BANK_CMD_REDEEM, value, other).kr == DTAPE_BANK_KR_INVALID_CAPABILITY);
++			}
++		}
++	}
++}
++
++int main(void) {
++	test_encoding();
++	test_create();
++	test_send_preprocess();
++	test_auto_redeem();
++	test_redeem();
++	test_other_commands();
++	test_describe();
++	test_queries();
++	test_random_chains();
++	printf("PASS: bank voucher policy (%u checks)\n", checks);
++	return 0;
++}
+diff --git a/tests/host/voucher_attr_test.c b/tests/host/voucher_attr_test.c
+new file mode 100644
+--- /dev/null
++++ b/tests/host/voucher_attr_test.c
+@@ -0,0 +1,396 @@
++// In-process test of the voucher attribute managers registered by dtape_init():
++// boots duct-tape (XNU's IPC and voucher code) with minimal hooks, creates a
++// few tasks, and drives the BANK and PTHPRIORITY managers through XNU's own
++// entry points: host_create_mach_voucher() with libdispatch's recipes,
++// mach_voucher_attr_command(), mach_voucher_extract_attr_content(), and the
++// send/receive voucher processing that every Mach message with a voucher
++// goes through.
++
++#include <darlingserver/duct-tape.h>
++#include <darlingserver/duct-tape/hooks.h>
++
++#include <kern/host.h>
++#include <kern/task.h>
++#include <ipc/ipc_kmsg.h>
++#include <ipc/ipc_port.h>
++#include <ipc/ipc_voucher.h>
++#include <mach/mach_voucher_types.h>
++#include <bank/bank_types.h>
++#include <voucher/ipc_pthread_priority_types.h>
++
++int printf(const char* format, ...);
++void exit(int status);
++
++kern_return_t host_create_mach_voucher(host_t host, mach_voucher_attr_raw_recipe_array_t recipes, mach_voucher_attr_raw_recipe_size_t recipe_size, ipc_voucher_t* new_voucher);
++kern_return_t mach_voucher_extract_attr_content(ipc_voucher_t voucher, mach_voucher_attr_key_t key, mach_voucher_attr_content_t content, mach_voucher_attr_content_size_t* in_out_size);
++kern_return_t mach_voucher_attr_command(ipc_voucher_t voucher, mach_voucher_attr_key_t key, mach_voucher_attr_command_t command, mach_voucher_attr_content_t in_content, mach_voucher_attr_content_size_t in_content_size, mach_voucher_attr_content_t out_content, mach_voucher_attr_content_size_t* out_content_size);
++void ipc_voucher_send_preprocessing(ipc_kmsg_t kmsg);
++void ipc_voucher_receive_postprocessing(ipc_kmsg_t kmsg, mach_msg_option_t option);
++
++static unsigned checks;
++
++#define CHECK(cond) do { \
++	++checks; \
++	if (!(cond)) { \
++		printf("FAIL line %d: %s\n", __LINE__, #cond); \
++		exit(1); \
++	} \
++} while (0)
++
++#define CHECK_KR(expr, expected) do { \
++	kern_return_t _kr = (expr); \
++	++checks; \
++	if (_kr != (expected)) { \
++		printf("FAIL line %d: %s returned %d, expected %d\n", __LINE__, #expr, _kr, (expected)); \
++		exit(1); \
++	} \
++} while (0)
++
++// -- hooks ------------------------------------------------------------------
++
++static dtape_task_t* current_task_ptr;
++static dtape_thread_t* current_thread_ptr;
++static dtape_eternal_id_t next_eternal_id = 1;
++// setup (dtape_init() and task creation) runs without a current thread and warns about its
++// locks, as darlingserver's own startup does; anything logged after setup is shown
++static bool initialized;
++
++#define UNEXPECTED(name) do { printf("FAIL: unexpected hook %s\n", name); exit(2); } while (0)
++
++static dtape_task_t* hook_current_task(void) { return current_task_ptr; }
++static dtape_thread_t* hook_current_thread(void) { return current_thread_ptr; }
++static void hook_timer_arm(uint64_t absolute_ns, bool override) { (void)absolute_ns; (void)override; }
++static void hook_log(dtape_log_level_t level, const char* message) {
++	if (level >= dtape_log_level_error || (initialized && level >= dtape_log_level_warning)) {
++		printf("[dtape %d] %s\n", (int)level, message);
++	}
++}
++static bool hook_log_enabled(dtape_log_level_t level) { return level >= dtape_log_level_warning; }
++static void hook_get_load_info(dtape_load_info_t* info) { __builtin_memset(info, 0, sizeof(*info)); }
++static void hook_thread_suspend(void* ctx, dtape_thread_continuation_callback_f cb, void* cb_ctx, libsimple_lock_t* unlock_me) { (void)ctx; (void)cb; (void)cb_ctx; (void)unlock_me; UNEXPECTED("thread_suspend"); }
++static void hook_thread_resume(void* ctx) { (void)ctx; }
++static void hook_thread_terminate(void* ctx) { (void)ctx; UNEXPECTED("thread_terminate"); }
++static dtape_thread_t* hook_thread_create_kernel(void) { UNEXPECTED("thread_create_kernel"); return NULL; }
++static void hook_thread_setup(void* ctx, dtape_thread_continuation_callback_f cb, void* cb_ctx) { (void)ctx; (void)cb; (void)cb_ctx; UNEXPECTED("thread_setup"); }
++static void hook_thread_set_pending_signal(void* ctx, int signal) { (void)ctx; (void)signal; }
++static void hook_thread_set_pending_call_override(void* ctx, bool value) { (void)ctx; (void)value; }
++static dtape_thread_t* hook_thread_lookup(int id, bool id_is_nsid, bool retain) { (void)id; (void)id_is_nsid; (void)retain; return NULL; }
++static dtape_thread_t* hook_thread_lookup_eternal(dtape_eternal_id_t eid, bool retain) { (void)eid; (void)retain; return NULL; }
++static dtape_thread_state_t hook_thread_get_state(void* ctx) { (void)ctx; return dtape_thread_state_running; }
++static int hook_thread_send_signal(void* ctx, int signal) { (void)ctx; (void)signal; UNEXPECTED("thread_send_signal"); return -1; }
++static void hook_context_dispose(void* ctx) { (void)ctx; }
++static dtape_eternal_id_t hook_eternal_id(void* ctx) { (void)ctx; return next_eternal_id++; }
++static void hook_void(void) {}
++static void hook_syscall_return(int code) { (void)code; UNEXPECTED("current_thread_syscall_return"); }
++static void hook_set_bsd_retval(uint32_t value) { (void)value; }
++static bool hook_task_read_memory(void* ctx, uintptr_t address, void* buffer, size_t length) { (void)ctx; (void)address; (void)buffer; (void)length; UNEXPECTED("task_read_memory"); return false; }
++static bool hook_task_write_memory(void* ctx, uintptr_t address, const void* buffer, size_t length) { (void)ctx; (void)address; (void)buffer; (void)length; UNEXPECTED("task_write_memory"); return false; }
++static dtape_task_t* hook_task_lookup(int id, bool id_is_nsid, bool retain) { (void)id; (void)id_is_nsid; (void)retain; return NULL; }
++static dtape_task_t* hook_task_lookup_eternal(dtape_eternal_id_t eid, bool retain) { (void)eid; (void)retain; return NULL; }
++static bool hook_task_get_memory_info(void* ctx, dtape_memory_info_t* info) { (void)ctx; (void)info; return false; }
++static bool hook_task_get_memory_region_info(void* ctx, uintptr_t address, dtape_memory_region_info_t* info) { (void)ctx; (void)address; (void)info; return false; }
++static uintptr_t hook_task_allocate_pages(void* ctx, size_t count, int protection, uintptr_t hint, dtape_memory_flags_t flags) { (void)ctx; (void)count; (void)protection; (void)hint; (void)flags; UNEXPECTED("task_allocate_pages"); return 0; }
++static int hook_task_free_pages(void* ctx, uintptr_t address, size_t count) { (void)ctx; (void)address; (void)count; UNEXPECTED("task_free_pages"); return -1; }
++static uintptr_t hook_task_map_file(void* ctx, int fd, size_t count, int protection, uintptr_t hint, size_t offset, dtape_memory_flags_t flags) { (void)ctx; (void)fd; (void)count; (void)protection; (void)hint; (void)offset; (void)flags; UNEXPECTED("task_map_file"); return 0; }
++static uintptr_t hook_task_get_next_region(void* ctx, uintptr_t address) { (void)ctx; (void)address; return 0; }
++static bool hook_task_change_protection(void* ctx, uintptr_t address, size_t count, int protection) { (void)ctx; (void)address; (void)count; (void)protection; UNEXPECTED("task_change_protection"); return false; }
++static bool hook_task_sync_memory(void* ctx, uintptr_t address, size_t size, int flags) { (void)ctx; (void)address; (void)size; (void)flags; UNEXPECTED("task_sync_memory"); return false; }
++static bool hook_task_port_allowed(void* caller, void* target, dtape_task_port_flavor_t flavor) { (void)caller; (void)target; (void)flavor; return true; }
++
++static const dtape_hooks_t hooks = {
++	.current_task = hook_current_task,
++	.current_thread = hook_current_thread,
++	.timer_arm = hook_timer_arm,
++	.log = hook_log,
++	.log_enabled = hook_log_enabled,
++	.get_load_info = hook_get_load_info,
++	.thread_suspend = hook_thread_suspend,
++	.thread_resume = hook_thread_resume,
++	.thread_terminate = hook_thread_terminate,
++	.thread_create_kernel = hook_thread_create_kernel,
++	.thread_setup = hook_thread_setup,
++	.thread_set_pending_signal = hook_thread_set_pending_signal,
++	.thread_set_pending_call_override = hook_thread_set_pending_call_override,
++	.thread_lookup = hook_thread_lookup,
++	.thread_lookup_eternal = hook_thread_lookup_eternal,
++	.thread_get_state = hook_thread_get_state,
++	.thread_send_signal = hook_thread_send_signal,
++	.thread_context_dispose = hook_context_dispose,
++	.thread_eternal_id = hook_eternal_id,
++	.current_thread_interrupt_disable = hook_void,
++	.current_thread_interrupt_enable = hook_void,
++	.current_thread_syscall_return = hook_syscall_return,
++	.current_thread_set_bsd_retval = hook_set_bsd_retval,
++	.task_read_memory = hook_task_read_memory,
++	.task_write_memory = hook_task_write_memory,
++	.task_lookup = hook_task_lookup,
++	.task_lookup_eternal = hook_task_lookup_eternal,
++	.task_get_memory_info = hook_task_get_memory_info,
++	.task_get_memory_region_info = hook_task_get_memory_region_info,
++	.task_allocate_pages = hook_task_allocate_pages,
++	.task_free_pages = hook_task_free_pages,
++	.task_map_file = hook_task_map_file,
++	.task_get_next_region = hook_task_get_next_region,
++	.task_change_protection = hook_task_change_protection,
++	.task_sync_memory = hook_task_sync_memory,
++	.task_context_dispose = hook_context_dispose,
++	.task_eternal_id = hook_eternal_id,
++	.task_port_allowed = hook_task_port_allowed,
++};
++
++// -- processes ----------------------------------------------------------------
++
++typedef struct {
++	int pid;
++	int context;
++	dtape_task_t* task;
++	dtape_thread_t* thread;
++} process_t;
++
++static void process_create(process_t* process, int pid) {
++	process->pid = pid;
++#if __x86_64__
++	process->task = dtape_task_create(NULL, (uint32_t)pid, &process->context, dserver_rpc_architecture_x86_64);
++#else
++	process->task = dtape_task_create(NULL, (uint32_t)pid, &process->context, dserver_rpc_architecture_arm64);
++#endif
++	CHECK(process->task != NULL);
++	process->thread = dtape_thread_create(process->task, (uint64_t)pid, &process->context);
++	CHECK(process->thread != NULL);
++}
++
++static void become(const process_t* process) {
++	current_task_ptr = process->task;
++	current_thread_ptr = process->thread;
++}
++
++// -- helpers ------------------------------------------------------------------
++
++static kern_return_t create_from_recipe(mach_voucher_attr_key_t key, mach_voucher_attr_recipe_command_t command, const void* content, uint32_t content_size, ipc_voucher_t* voucher) {
++	// the user-space recipe layout: a mach_voucher_attr_recipe_data_t header, then its content
++	uint8_t raw[sizeof(mach_voucher_attr_recipe_data_t) + 16];
++	mach_voucher_attr_recipe_data_t header;
++	CHECK(content_size <= 16);
++	__builtin_memset(&header, 0, sizeof(header));
++	header.key = key;
++	header.command = command;
++	header.previous_voucher = MACH_PORT_NULL;
++	header.content_size = content_size;
++	__builtin_memcpy(raw, &header, sizeof(header));
++	if (content_size > 0) {
++		__builtin_memcpy(raw + sizeof(header), content, content_size);
++	}
++	*voucher = IV_NULL;
++	return host_create_mach_voucher(host_priv_self(), (mach_voucher_attr_raw_recipe_array_t)raw, (mach_voucher_attr_raw_recipe_size_t)(sizeof(header) + content_size), voucher);
++}
++
++// a kernel recipe applying `command` to the BANK value of `previous`
++static kern_return_t apply_bank_command(ipc_voucher_t previous, mach_voucher_attr_recipe_command_t command, ipc_voucher_t* voucher) {
++	ipc_voucher_attr_recipe_data_t recipes[2];
++	__builtin_memset(recipes, 0, sizeof(recipes));
++	recipes[0].key = MACH_VOUCHER_ATTR_KEY_ALL;
++	recipes[0].command = MACH_VOUCHER_ATTR_COPY;
++	recipes[0].previous_voucher = previous;
++	recipes[1].key = MACH_VOUCHER_ATTR_KEY_BANK;
++	recipes[1].command = command;
++	recipes[1].previous_voucher = previous;
++	*voucher = IV_NULL;
++	return ipc_create_mach_voucher((ipc_voucher_attr_raw_recipe_array_t)recipes, sizeof(recipes), voucher);
++}
++
++static int32_t originator_pid(ipc_voucher_t voucher) {
++	int32_t pid = -1;
++	mach_voucher_attr_content_size_t size = sizeof(pid);
++	CHECK_KR(mach_voucher_attr_command(voucher, MACH_VOUCHER_ATTR_KEY_BANK, BANK_ORIGINATOR_PID, NULL, 0, (mach_voucher_attr_content_t)&pid, &size), KERN_SUCCESS);
++	CHECK(size == sizeof(pid));
++	return pid;
++}
++
++static bool content_is(ipc_voucher_t voucher, mach_voucher_attr_key_t key, const char* expected) {
++	uint8_t buffer[MACH_VOUCHER_BANK_CONTENT_SIZE];
++	mach_voucher_attr_content_size_t size = sizeof(buffer);
++	kern_return_t kr = mach_voucher_extract_attr_content(voucher, key, buffer, &size);
++	if (kr != KERN_SUCCESS) {
++		printf("extract_attr_content: %d\n", kr);
++		return false;
++	}
++	size_t length = __builtin_strlen(expected);
++	if (size != length + 1 || __builtin_memcmp(buffer, expected, length + 1) != 0) {
++		printf("content (%u bytes): %.*s", size, (int)size, (const char*)buffer);
++		return false;
++	}
++	return true;
++}
++
++// sends `voucher` (consuming the reference) from the current task and receives it in `receiver`
++static ipc_voucher_t transfer(ipc_voucher_t voucher, const process_t* sender, const process_t* receiver) {
++	ipc_kmsg_t kmsg = ipc_kmsg_alloc(sizeof(mach_msg_base_t) + MAX_TRAILER_SIZE);
++	CHECK(kmsg != IKM_NULL);
++	kmsg->ikm_header->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, MACH_MSG_TYPE_MOVE_SEND, 0);
++	kmsg->ikm_voucher = convert_voucher_to_port(voucher);
++	CHECK(IP_VALID(kmsg->ikm_voucher));
++
++	become(sender);
++	ipc_voucher_send_preprocessing(kmsg);
++	become(receiver);
++	ipc_voucher_receive_postprocessing(kmsg, MACH_RCV_VOUCHER);
++
++	ipc_voucher_t received = convert_port_to_voucher(kmsg->ikm_voucher);
++	CHECK(received != IV_NULL);
++	ipc_port_release_send(kmsg->ikm_voucher);
++	kmsg->ikm_voucher = IP_NULL;
++	ipc_kmsg_free(kmsg);
++	return received;
++}
++
++// -- tests --------------------------------------------------------------------
++
++static void test_bank(process_t* a, process_t* b, process_t* c) {
++	ipc_voucher_t task_voucher;
++	ipc_voucher_t again;
++	ipc_voucher_t redeemed;
++
++	// libdispatch's _voucher_task_mach_voucher_init(): { BANK, BANK_CREATE }
++	become(a);
++	CHECK_KR(create_from_recipe(MACH_VOUCHER_ATTR_KEY_BANK, MACH_VOUCHER_ATTR_BANK_CREATE, NULL, 0, &task_voucher), KERN_SUCCESS);
++	CHECK(task_voucher != IV_NULL);
++	CHECK(originator_pid(task_voucher) == a->pid);
++	CHECK(content_is(task_voucher, MACH_VOUCHER_ATTR_KEY_BANK, " Bank Context for a pid 100\n"));
++
++	// the same recipe gives the same (deduplicated) voucher in every task
++	become(b);
++	CHECK_KR(create_from_recipe(MACH_VOUCHER_ATTR_KEY_BANK, MACH_VOUCHER_ATTR_BANK_CREATE, NULL, 0, &again), KERN_SUCCESS);
++	CHECK(again == task_voucher);
++	// "the current task": B sees itself
++	CHECK(originator_pid(again) == b->pid);
++	ipc_voucher_release(again);
++
++	// unknown bank commands fail like XNU's
++	become(a);
++	CHECK_KR(create_from_recipe(MACH_VOUCHER_ATTR_KEY_BANK, 9999, NULL, 0, &again), KERN_INVALID_ARGUMENT);
++
++	// the default task value can always be redeemed
++	CHECK_KR(apply_bank_command(task_voucher, MACH_VOUCHER_ATTR_REDEEM, &redeemed), KERN_SUCCESS);
++	CHECK(redeemed == task_voucher);
++	ipc_voucher_release(redeemed);
++
++	// A -> B: send preprocessing names A, receive postprocessing makes an account redeemed by B
++	ipc_voucher_reference(task_voucher);
++	ipc_voucher_t at_b = transfer(task_voucher, a, b);
++	CHECK(at_b != task_voucher);
++	CHECK(originator_pid(at_b) == a->pid);
++	CHECK(content_is(at_b, MACH_VOUCHER_ATTR_KEY_BANK, " Bank Account linking holder pid 100 with merchant pid 200, originator PID/persona: 100, 4294967295 and proximate PID/persona: 100, 4294967295\n"));
++
++	// B can adopt it (libdispatch's redeem recipe); C cannot
++	become(b);
++	CHECK_KR(apply_bank_command(at_b, MACH_VOUCHER_ATTR_REDEEM, &redeemed), KERN_SUCCESS);
++	CHECK(redeemed == at_b);
++	ipc_voucher_release(redeemed);
++	become(c);
++	CHECK_KR(apply_bank_command(at_b, MACH_VOUCHER_ATTR_REDEEM, &redeemed), KERN_INVALID_CAPABILITY);
++
++	// B -> C keeps A as the originator
++	ipc_voucher_reference(at_b);
++	ipc_voucher_t at_c = transfer(at_b, b, c);
++	CHECK(originator_pid(at_c) == a->pid);
++	CHECK(content_is(at_c, MACH_VOUCHER_ATTR_KEY_BANK, " Bank Account linking holder pid 100 with merchant pid 300, originator PID/persona: 100, 4294967295 and proximate PID/persona: 100, 4294967295\n"));
++
++	// C -> A: back home, it is A's own task voucher again
++	ipc_voucher_reference(at_c);
++	ipc_voucher_t back = transfer(at_c, c, a);
++	CHECK(back == task_voucher);
++	ipc_voucher_release(back);
++
++	// A -> A
++	ipc_voucher_reference(task_voucher);
++	ipc_voucher_t self = transfer(task_voucher, a, a);
++	CHECK(self == task_voucher);
++	ipc_voucher_release(self);
++
++	// persona queries: no personas here
++	become(b);
++	uint32_t persona = 0;
++	mach_voucher_attr_content_size_t size = sizeof(persona);
++	CHECK_KR(mach_voucher_attr_command(at_b, MACH_VOUCHER_ATTR_KEY_BANK, BANK_PERSONA_ID, NULL, 0, (mach_voucher_attr_content_t)&persona, &size), KERN_SUCCESS);
++	CHECK(size == sizeof(persona) && persona == UINT32_MAX);
++	struct persona_token token;
++	size = sizeof(token);
++	CHECK_KR(mach_voucher_attr_command(at_b, MACH_VOUCHER_ATTR_KEY_BANK, BANK_PERSONA_TOKEN, NULL, 0, (mach_voucher_attr_content_t)&token, &size), KERN_INVALID_OBJECT);
++	CHECK(size == 0);
++
++	// the strict-reply query used by ipc_kmsg.c
++	persona = 0;
++	CHECK_KR(bank_get_bank_ledger_thread_group_and_persona(at_b, NULL, NULL, &persona), KERN_SUCCESS);
++	CHECK(persona == UINT32_MAX);
++
++	ipc_voucher_release(at_c);
++	ipc_voucher_release(at_b);
++
++	// once every account voucher is gone, the same transfer works again from a clean table
++	ipc_voucher_reference(task_voucher);
++	at_b = transfer(task_voucher, a, b);
++	CHECK(originator_pid(at_b) == a->pid);
++	ipc_voucher_release(at_b);
++
++	ipc_voucher_release(task_voucher);
++}
++
++static void test_pthread_priority(process_t* a) {
++	ipc_voucher_t voucher;
++	ipc_pthread_priority_value_t value;
++	ipc_pthread_priority_value_t extracted = 0;
++	mach_voucher_attr_content_size_t size;
++
++	become(a);
++
++	// a QoS class with relative priority -3 keeps both
++	value = (ipc_pthread_priority_value_t)((1u << (8 + 4 - 1)) | (uint8_t)(-3 - 1));
++	CHECK_KR(create_from_recipe(MACH_VOUCHER_ATTR_KEY_PTHPRIORITY, MACH_VOUCHER_ATTR_PTHPRIORITY_CREATE, &value, sizeof(value), &voucher), KERN_SUCCESS);
++	CHECK(voucher != IV_NULL);
++	size = sizeof(extracted);
++	CHECK_KR(mach_voucher_extract_attr_content(voucher, MACH_VOUCHER_ATTR_KEY_PTHPRIORITY, (mach_voucher_attr_content_t)&extracted, &size), KERN_SUCCESS);
++	CHECK(size == sizeof(extracted) && extracted == value);
++	ipc_voucher_release(voucher);
++
++	// flags outside the QoS class and relative priority are dropped
++	value = (ipc_pthread_priority_value_t)(0x80000000u | (1u << (8 + 2 - 1)) | 0xffu);
++	CHECK_KR(create_from_recipe(MACH_VOUCHER_ATTR_KEY_PTHPRIORITY, MACH_VOUCHER_ATTR_PTHPRIORITY_CREATE, &value, sizeof(value), &voucher), KERN_SUCCESS);
++	size = sizeof(extracted);
++	CHECK_KR(mach_voucher_extract_attr_content(voucher, MACH_VOUCHER_ATTR_KEY_PTHPRIORITY, (mach_voucher_attr_content_t)&extracted, &size), KERN_SUCCESS);
++	CHECK(extracted == ((1u << (8 + 2 - 1)) | 0xffu));
++	ipc_voucher_release(voucher);
++
++	// a recipe without exactly one value is rejected
++	CHECK_KR(create_from_recipe(MACH_VOUCHER_ATTR_KEY_PTHPRIORITY, MACH_VOUCHER_ATTR_PTHPRIORITY_CREATE, &value, 2, &voucher), KERN_INVALID_ARGUMENT);
++}
++
++static void test_user_data(process_t* a) {
++	// the manager that was already registered keeps working next to the new ones
++	ipc_voucher_t voucher;
++	const uint64_t value = 0x2711223344556677ULL;
++	uint64_t extracted = 0;
++	mach_voucher_attr_content_size_t size = sizeof(extracted);
++
++	become(a);
++	CHECK_KR(create_from_recipe(MACH_VOUCHER_ATTR_KEY_USER_DATA, MACH_VOUCHER_ATTR_USER_DATA_STORE, &value, sizeof(value), &voucher), KERN_SUCCESS);
++	CHECK_KR(mach_voucher_extract_attr_content(voucher, MACH_VOUCHER_ATTR_KEY_USER_DATA, (mach_voucher_attr_content_t)&extracted, &size), KERN_SUCCESS);
++	CHECK(size == sizeof(value) && extracted == value);
++	ipc_voucher_release(voucher);
++}
++
++int main(void) {
++	process_t a, b, c;
++
++	dtape_init(&hooks);
++	process_create(&a, 100);
++	process_create(&b, 200);
++	process_create(&c, 300);
++	initialized = true;
++
++	test_bank(&a, &b, &c);
++	test_pthread_priority(&a);
++	test_user_data(&a);
++
++	printf("PASS: voucher attribute managers (%u checks)\n", checks);
++	return 0;
++}
