@@ -52,6 +52,12 @@ final class TouchStream implements AutoCloseable {
             }
             return new Event("button " + name + (down ? " down\n" : " up\n"));
         }
+        static Event action(String name) {
+            if (!("shake".equals(name) || "appswitcher".equals(name))) {
+                throw new IllegalArgumentException("Invalid action");
+            }
+            return new Event(name + "\n");
+        }
         static boolean valid(float x, float y) {
             return x >= 0 && x <= 1 && y >= 0 && y <= 1;
         }
@@ -112,6 +118,10 @@ final class TouchStream implements AutoCloseable {
 
     void sendButton(String name, boolean down) {
         enqueue(Event.button(name, down));
+    }
+
+    void sendAction(String name) {
+        enqueue(Event.action(name));
     }
 
     private void enqueue(Event event) {

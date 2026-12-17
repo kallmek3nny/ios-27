@@ -4,6 +4,10 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.media.AudioManager;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
@@ -56,6 +60,25 @@ public final class NativeFrameActivity extends Activity {
     private volatile String lastMessage = "";
     private volatile long lastModified = -1;
     private long lastBackPressMs;
+    private SensorManager sensors;
+    private Sensor accelerometer;
+    private long lastShakeMs;
+    private final SensorEventListener shakeListener = new SensorEventListener() {
+        @Override public void onSensorChanged(SensorEvent event) {
+            if (!active || input == null || event.values.length < 3) return;
+            float gx = event.values[0] / SensorManager.GRAVITY_EARTH;
+            float gy = event.values[1] / SensorManager.GRAVITY_EARTH;
+            float gz = event.values[2] / SensorManager.GRAVITY_EARTH;
+            if (gx * gx + gy * gy + gz * gz > 2.7f * 2.7f) {
+                long now = System.currentTimeMillis();
+                if (now - lastShakeMs > 1500L) {
+                    lastShakeMs = now;
+                    input.sendAction("shake");
+                }
+            }
+        }
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -73,6 +96,8 @@ public final class NativeFrameActivity extends Activity {
         frameFile = new File(data, "framebuffer.bgra");
         ringFile = new File(data, "framebuffer.ring");
         socketFile = new File(data, "simhid.sock");
+        sensors = getSystemService(SensorManager.class);
+        if (sensors != null) accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         input = new TouchStream(() -> new TouchStream.Connection() {
             private final LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_STREAM);
             @Override public void connect() throws IOException {
@@ -183,6 +208,9 @@ public final class NativeFrameActivity extends Activity {
         input.start();
         if (keyboard != null) keyboard.start();
         if (audio != null) audio.start();
+        if (sensors != null && accelerometer != null) {
+            sensors.registerListener(shakeListener, accelerometer, SensorManager.SENSOR_DELAY_UI);
+        }
         lastModified = -1;
         sampling = reader.scheduleWithFixedDelay(this::loadFrame, 0, 16, TimeUnit.MILLISECONDS);
     }
@@ -316,6 +344,7 @@ public final class NativeFrameActivity extends Activity {
         if (input != null) input.stop();
         if (keyboard != null) keyboard.stop();
         if (audio != null) audio.stop();
+        if (sensors != null) sensors.unregisterListener(shakeListener);
         super.onStop();
     }
 

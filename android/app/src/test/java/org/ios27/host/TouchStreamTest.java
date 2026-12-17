@@ -254,17 +254,24 @@ public final class TouchStreamTest {
             rig.stream.sendButton("volup", false);
             rig.stream.sendButton("voldown", true);
             rig.stream.sendButton("voldown", false);
+            rig.stream.sendAction("shake");
+            rig.stream.sendAction("appswitcher");
             rig.drained();
             rig.stream.stop(); await(peer.closed);
             List<String> commands = peer.commands();
-            check(commands.subList(2, 6).equals(List.of(
+            check(commands.subList(2, 8).equals(List.of(
                     "button volup down\n", "button volup up\n",
-                    "button voldown down\n", "button voldown up\n")),
-                    "volume button events delivered in order");
+                    "button voldown down\n", "button voldown up\n",
+                    "shake\n", "appswitcher\n")),
+                    "volume button and action events delivered in order");
             boolean rejected = false;
             try { rig.stream.sendButton("invalid", true); }
             catch (IllegalArgumentException ignored) { rejected = true; }
             check(rejected, "unknown hardware button rejected");
+            boolean badAction = false;
+            try { rig.stream.sendAction("nope"); }
+            catch (IllegalArgumentException ignored) { badAction = true; }
+            check(badAction, "unknown action rejected");
         }
     }
 
