@@ -2,24 +2,21 @@
   "schema": 1,
   "repository": "kallmek3nny/ios-27",
   "main_source": {
-    "sha": "2674b2b42c0b016defc7e9c1dc17b1156ade81eb",
-    "url": "https://github.com/kallmek3nny/ios-27/commit/2674b2b42c0b016defc7e9c1dc17b1156ade81eb",
-    "committed_at": "2026-11-01T21:07:54Z"
+    "sha": "110f77e7e8d3faf7cecfd591710e64a191549ac9",
+    "url": "https://github.com/kallmek3nny/ios-27/commit/110f77e7e8d3faf7cecfd591710e64a191549ac9",
+    "committed_at": "2026-12-17T13:16:17Z"
   },
   "method": "only reviewed evidence merged into main can change confirmed target statuses",
-  "open_pull_requests": [
-    {
-      "number": 126,
-      "branch": "codex/cpu-limit-expiry",
-      "sha": "f2e6d284f61ac4be4dd3a6ebe168bedbf1e15d9b",
-      "title": "feat(runtime): native iOS 27 on Android (Darling, Metal GPU, Mercury wallpaper, networking, WebKit & 60 FPS host)",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/126",
-      "updated_at": "2026-12-17T13:12:58Z",
-      "status": "unmerged: not counted"
-    }
-  ],
+  "open_pull_requests": [],
   "ahead_branches": [],
   "recent_merged_pull_requests": [
+    {
+      "number": 126,
+      "title": "feat(runtime): native iOS 27 on Android (Darling, Metal GPU, Mercury wallpaper, networking, WebKit & 60 FPS host)",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/126",
+      "head_sha": "f2e6d284f61ac4be4dd3a6ebe168bedbf1e15d9b",
+      "merged_at": "2026-12-17T13:16:18Z"
+    },
     {
       "number": 84,
       "title": "phase 22d: concurrent Objective-C substrate, typed dispatch and compiled ObjC2 validation",
@@ -208,13 +205,6 @@
       "url": "https://github.com/kallmek3nny/ios-27/pull/14",
       "head_sha": "2e622975bf7726647d49b249a4ae92cd4d593f18",
       "merged_at": "2026-10-26T17:51:18Z"
-    },
-    {
-      "number": 13,
-      "title": "phase 9 hardening: reserve in-flight send rights and verify queue rollback",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/13",
-      "head_sha": "ba7c21a5dd8b40e19c28bf9c34893b996fd4a3d9",
-      "merged_at": "2026-10-26T17:48:36Z"
     }
   ],
   "scan_limits": {
@@ -223,5 +213,5 @@
     "open_pr_page": 50,
     "merged_pr_page": 70
   },
-  "observed_at": "2026-12-17T13:14:24Z"
+  "observed_at": "2026-12-17T13:18:30Z"
 }

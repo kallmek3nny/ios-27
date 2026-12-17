@@ -2,18 +2,21 @@
   "schema": 1,
   "classification_version": 3,
   "repository": "kallmek3nny/ios-27",
-  "main_source_sha": "2674b2b42c0b016defc7e9c1dc17b1156ade81eb",
+  "main_source_sha": "110f77e7e8d3faf7cecfd591710e64a191549ac9",
   "method": "unmerged source diffs and recently merged source evidence; neither auto-promotes compatibility",
-  "candidates_checked": 1,
-  "candidate_count": 1,
-  "candidates": [
+  "candidates_checked": 0,
+  "candidate_count": 0,
+  "candidates": [],
+  "groups": {},
+  "recent_merged_count": 27,
+  "recent_merged": [
     {
-      "branch": "codex/cpu-limit-expiry",
+      "branch": "merged-pr-126",
       "sha": "f2e6d284f61ac4be4dd3a6ebe168bedbf1e15d9b",
       "url": "https://github.com/kallmek3nny/ios-27/pull/126",
       "pr_number": 126,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
       "files_checked": 100,
       "possibly_truncated": true,
       "groups": [
@@ -95,49 +98,9 @@
             "include/ios27/initializers.h"
           ]
         }
-      ]
-    }
-  ],
-  "groups": {
-    "dyld-engine": [
-      {
-        "branch": "codex/cpu-limit-expiry",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/126",
-        "source_files": 3,
-        "fixture_files": 0,
-        "ci": "passing_checks"
-      }
-    ],
-    "libsystem-host-model": [
-      {
-        "branch": "codex/cpu-limit-expiry",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/126",
-        "source_files": 1,
-        "fixture_files": 0,
-        "ci": "passing_checks"
-      }
-    ],
-    "mach-o": [
-      {
-        "branch": "codex/cpu-limit-expiry",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/126",
-        "source_files": 2,
-        "fixture_files": 0,
-        "ci": "passing_checks"
-      }
-    ],
-    "unclassified": [
-      {
-        "branch": "codex/cpu-limit-expiry",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/126",
-        "source_files": 7,
-        "fixture_files": 0,
-        "ci": "passing_checks"
-      }
-    ]
-  },
-  "recent_merged_count": 27,
-  "recent_merged": [
+      ],
+      "merged_at": "2026-12-17T13:16:18Z"
+    },
     {
       "branch": "merged-pr-84",
       "sha": "94c1c84782b47959b05024d3253082ce9a212d9b",
@@ -1031,31 +994,6 @@
         }
       ],
       "merged_at": "2026-10-28T00:35:12Z"
-    },
-    {
-      "branch": "merged-pr-13",
-      "sha": "ba7c21a5dd8b40e19c28bf9c34893b996fd4a3d9",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/13",
-      "pr_number": 13,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 3,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "mach-ipc",
-          "source_files": 1,
-          "fixture_files": 1,
-          "additions": 74,
-          "deletions": 1,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/mach_ipc.c",
-            "tests/test_mach_ipc.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-10-26T17:48:36Z"
     }
   ],
   "merged_groups": {
@@ -1069,6 +1007,13 @@
       }
     ],
     "dyld-engine": [
+      {
+        "pr_number": 126,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/126",
+        "source_files": 3,
+        "fixture_files": 0,
+        "status": "merged source, not necessarily compatible"
+      },
       {
         "pr_number": 53,
         "url": "https://github.com/kallmek3nny/ios-27/pull/53",
@@ -1106,6 +1051,13 @@
       }
     ],
     "libsystem-host-model": [
+      {
+        "pr_number": 126,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/126",
+        "source_files": 1,
+        "fixture_files": 0,
+        "status": "merged source, not necessarily compatible"
+      },
       {
         "pr_number": 62,
         "url": "https://github.com/kallmek3nny/ios-27/pull/62",
@@ -1193,16 +1145,16 @@
         "source_files": 4,
         "fixture_files": 3,
         "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 13,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/13",
-        "source_files": 1,
-        "fixture_files": 1,
-        "status": "merged source, not necessarily compatible"
       }
     ],
     "mach-o": [
+      {
+        "pr_number": 126,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/126",
+        "source_files": 2,
+        "fixture_files": 0,
+        "status": "merged source, not necessarily compatible"
+      },
       {
         "pr_number": 55,
         "url": "https://github.com/kallmek3nny/ios-27/pull/55",
@@ -1282,7 +1234,16 @@
         "fixture_files": 3,
         "status": "merged source, not necessarily compatible"
       }
+    ],
+    "unclassified": [
+      {
+        "pr_number": 126,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/126",
+        "source_files": 7,
+        "fixture_files": 0,
+        "status": "merged source, not necessarily compatible"
+      }
     ]
   },
-  "observed_at": "2026-12-17T13:14:27Z"
+  "observed_at": "2026-12-17T13:18:32Z"
 }

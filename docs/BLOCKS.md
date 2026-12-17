@@ -57,19 +57,15 @@ these percentages count tracked components touched by an active source PR or a r
 
 confirmed evidence is drawn only from merged main. the [live provenance snapshot](repo-status.json) records recent branches, which never count until merged and reviewed.
 
-main source: `2674b2b42c0b`
+main source: `110f77e7e8d3`
 
-- [PR #126](https://github.com/kallmek3nny/ios-27/pull/126) · incoming, not counted
 
 ## parsed branch diffs (provisional, not merged)
 
 the purple dashed outlines identify components with new source or test changes on tracked agent branches. they do not increase verified compatibility percentages.
 
-[Live branch diff inventory and CI evidence](BRANCHES.md) · 1 active candidate(s) with recognized code changes.
+[Live branch diff inventory and CI evidence](BRANCHES.md) · 0 active candidate(s) with recognized code changes.
 
-- **mach-o parser and native loader**: 1 unmerged candidate branch(es), not counted
-- **dyld / image graph**: 1 unmerged candidate branch(es), not counted
-- **libSystem guest model (not dylib)**: 1 unmerged candidate branch(es), not counted
 
 ## recently merged source changes awaiting audit
 
@@ -78,12 +74,12 @@ blue outlines mark merged source code that is not yet credited by a specific evi
 latest scanned merged PRs: **27** · [source diffs](BRANCHES.md).
 
 - **libsystem_pthread**: 6 recently merged code PR(s), compatibility review pending
-- **mach-o parser and native loader**: 7 recently merged code PR(s), compatibility review pending
-- **dyld / image graph**: 5 recently merged code PR(s), compatibility review pending
-- **mach ipc model**: 5 recently merged code PR(s), compatibility review pending
+- **mach-o parser and native loader**: 8 recently merged code PR(s), compatibility review pending
+- **dyld / image graph**: 6 recently merged code PR(s), compatibility review pending
+- **mach ipc model**: 4 recently merged code PR(s), compatibility review pending
 - **bsd syscall boundary**: 1 recently merged code PR(s), compatibility review pending
 - **ObjC host prototype (not Apple libobjc)**: 4 recently merged code PR(s), compatibility review pending
-- **libSystem guest model (not dylib)**: 2 recently merged code PR(s), compatibility review pending
+- **libSystem guest model (not dylib)**: 3 recently merged code PR(s), compatibility review pending
 
 ## realistic ceilings for every tracked area
 

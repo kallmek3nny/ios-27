@@ -4,25 +4,27 @@
 
 **purple dashed = active unmerged branch; blue solid = recently merged source awaiting compatibility audit.** neither is a verified Apple ABI function or application. the verified green/amber counts remain strictly controlled by reviewed main catalogs.
 
-candidate branches with mapped changes: **1** · audited base: `2674b2b42c0b`
+candidate branches with mapped changes: **0** · audited base: `110f77e7e8d3`
 
-### [codex/cpu-limit-expiry](https://github.com/kallmek3nny/ios-27/pull/126)
-
-head: `f2e6d284f61a` · ci: **passing_checks** · unmerged, not credited.
-
-- **dyld / image graph**: 3 source files, 0 test/fixture files, +722/-0 lines
-  - candidate declarations: `ios27_cache_bind_apply`, `ios27_cache_bind_apply_signed`, `ios27_cache_bind_check_mapped`, `ios27_cache_bind_image`, `ios27_cache_bind_image_with`, `ios27_cache_bind_plan`, `ios27_cache_bind_plan_at`, `ios27_cache_bind_resolver`, `ios27_cache_client_load`, `ios27_cache_client_unload`, `ios27_cache_find_image`, `ios27_cache_host_placeholders`
-- **libSystem guest model (not dylib)**: 1 source files, 0 test/fixture files, +4/-2 lines
-- **mach-o parser and native loader**: 2 source files, 0 test/fixture files, +21/-1 lines
-  - candidate declarations: `ios27_inventory_parse_commands`, `ios27_macho_parse_commands`
-- **unclassified**: 7 source files, 0 test/fixture files, +394/-0 lines
-  - candidate declarations: `ios27_arm64e_blend`, `ios27_arm64e_decode_object_slot`, `ios27_arm64e_hw_sign`, `ios27_arm64e_link_objects`, `ios27_arm64e_modifier`, `ios27_arm64e_pac_available`, `ios27_arm64e_sign_image`, `ios27_arm64e_sign_image_with`, `ios27_codesign_parse`, `ios27_initializers_inspect`, `ios27_service_binding_inspect`
+no unmerged branches currently have source or test changes matching the catalog's known subsystem paths. this does **not** mean older work is absent from main.
 
 ## recently merged agent source changes · not yet compatibility-reviewed
 
 recent merges appear here even after their purple WIP marker disappears. blue means merged code, **not** a newly verified iOS function.
 
 recent merged PRs with source changes: **27**
+
+### [merged PR #126](https://github.com/kallmek3nny/ios-27/pull/126)
+
+merged: 2026-12-17T13:16:18Z · source changes awaiting function-level audit.
+
+- **dyld / image graph**: 3 source files, 0 fixtures, +722/-0 lines
+  - added declarations: `ios27_cache_bind_apply`, `ios27_cache_bind_apply_signed`, `ios27_cache_bind_check_mapped`, `ios27_cache_bind_image`, `ios27_cache_bind_image_with`, `ios27_cache_bind_plan`, `ios27_cache_bind_plan_at`, `ios27_cache_bind_resolver`, `ios27_cache_client_load`, `ios27_cache_client_unload`, `ios27_cache_find_image`, `ios27_cache_host_placeholders`
+- **libSystem guest model (not dylib)**: 1 source files, 0 fixtures, +4/-2 lines
+- **mach-o parser and native loader**: 2 source files, 0 fixtures, +21/-1 lines
+  - added declarations: `ios27_inventory_parse_commands`, `ios27_macho_parse_commands`
+- **unclassified**: 7 source files, 0 fixtures, +394/-0 lines
+  - added declarations: `ios27_arm64e_blend`, `ios27_arm64e_decode_object_slot`, `ios27_arm64e_hw_sign`, `ios27_arm64e_link_objects`, `ios27_arm64e_modifier`, `ios27_arm64e_pac_available`, `ios27_arm64e_sign_image`, `ios27_arm64e_sign_image_with`, `ios27_codesign_parse`, `ios27_initializers_inspect`, `ios27_service_binding_inspect`
 
 ### [merged PR #84](https://github.com/kallmek3nny/ios-27/pull/84)
 
@@ -199,12 +201,6 @@ merged: 2026-10-28T00:35:12Z · source changes awaiting function-level audit.
 
 - **dyld / image graph**: 1 source files, 1 fixtures, +17/-3 lines
 - **mach-o parser and native loader**: 2 source files, 1 fixtures, +78/-12 lines
-
-### [merged PR #13](https://github.com/kallmek3nny/ios-27/pull/13)
-
-merged: 2026-10-26T17:48:36Z · source changes awaiting function-level audit.
-
-- **mach ipc model**: 1 source files, 1 fixtures, +74/-1 lines
 
 ## verification policy
 
