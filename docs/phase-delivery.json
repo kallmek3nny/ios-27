@@ -5,7 +5,7 @@
   "repository": "kallmek3nny/ios-27",
   "source_sha": "2674b2b42c0b016defc7e9c1dc17b1156ade81eb",
   "delivered": 11,
-  "active": 9,
+  "active": 0,
   "total": 20,
   "percent": 55,
   "groups": [
@@ -21,7 +21,7 @@
       "phase": "21",
       "label": "Darwin pthread and synchronization",
       "merged": 5,
-      "active": 5,
+      "active": 0,
       "total": 10,
       "percent": 50
     },
@@ -29,7 +29,7 @@
       "phase": "22",
       "label": "Guest VM, BSD, dyld, ObjC, Mach IPC",
       "merged": 1,
-      "active": 4,
+      "active": 0,
       "total": 5,
       "percent": 20
     }
@@ -82,11 +82,7 @@
     },
     {
       "phase": "21a",
-      "state": "active",
-      "pr": 69,
-      "sha": "9da58aba0436a2a4427f8e73d4b09803a9134025",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/69",
-      "evidence": "unmerged PR with source-code diff"
+      "state": "not_merged"
     },
     {
       "phase": "21b",
@@ -108,11 +104,7 @@
     },
     {
       "phase": "21d",
-      "state": "active",
-      "pr": 73,
-      "sha": "9ef58a1bf4cc0eeef65853f66325720176b5a36b",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/73",
-      "evidence": "unmerged PR with source-code diff"
+      "state": "not_merged"
     },
     {
       "phase": "21e",
@@ -125,11 +117,7 @@
     },
     {
       "phase": "21f",
-      "state": "active",
-      "pr": 78,
-      "sha": "6acea7b2995ce6255f7e710734644940e9b225c1",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/78",
-      "evidence": "unmerged PR with source-code diff"
+      "state": "not_merged"
     },
     {
       "phase": "21g",
@@ -151,43 +139,23 @@
     },
     {
       "phase": "21i",
-      "state": "active",
-      "pr": 80,
-      "sha": "b552d849941698465ae2030cb0e5bb0895edf449",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/80",
-      "evidence": "unmerged PR with source-code diff"
+      "state": "not_merged"
     },
     {
       "phase": "21j",
-      "state": "active",
-      "pr": 77,
-      "sha": "9e15234388e206983bdf73dd57a3628f2d6ae037",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/77",
-      "evidence": "unmerged PR with source-code diff"
+      "state": "not_merged"
     },
     {
       "phase": "22a",
-      "state": "active",
-      "pr": 85,
-      "sha": "7e29a48f2fd65611aa586af647bd15cd030ee370",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/85",
-      "evidence": "unmerged PR with source-code diff"
+      "state": "not_merged"
     },
     {
       "phase": "22b",
-      "state": "active",
-      "pr": 86,
-      "sha": "e909e8faed23689941bd13caebc97e7b3e5d6c69",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/86",
-      "evidence": "unmerged PR with source-code diff"
+      "state": "not_merged"
     },
     {
       "phase": "22c",
-      "state": "active",
-      "pr": 83,
-      "sha": "1a277ef5e8293a193339be238dc917f805771342",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/83",
-      "evidence": "unmerged PR with source-code diff"
+      "state": "not_merged"
     },
     {
       "phase": "22d",
@@ -200,11 +168,7 @@
     },
     {
       "phase": "22e",
-      "state": "active",
-      "pr": 87,
-      "sha": "ad180562e914dcd2c74875dfb0933f4fb9ca6ab9",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/87",
-      "evidence": "unmerged PR with source-code diff"
+      "state": "not_merged"
     }
   ]
 }

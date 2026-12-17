@@ -2,7 +2,7 @@
 <style>@media(prefers-color-scheme:light){.gh-text{fill:#1f2328}.gh-muted{fill:#59636e}.gh-rule{stroke:#d1d9e0}.gh-surface{fill:#f6f8fa}.gh-missing{fill:#d1d9e0}}</style>
 <text x="18" y="33" font-family="sans-serif" font-size="25" font-weight="600" fill="#e6edf3" class="gh-text">ios-27 / compatibility</text>
 <text x="18" y="55" font-family="sans-serif" font-size="12" fill="#8b949e" class="gh-muted">component area = tracked targets · color = test evidence</text>
-<text x="742" y="81" text-anchor="end" font-family="sans-serif" font-size="12" fill="#8b949e" class="gh-muted">15 WIP · 21 merged source PRs (review pending)</text>
+<text x="742" y="81" text-anchor="end" font-family="sans-serif" font-size="12" fill="#8b949e" class="gh-muted">1 WIP · 27 merged source PRs (review pending)</text>
 <text x="18" y="119" font-family="sans-serif" font-size="17" font-weight="600" fill="#e6edf3" class="gh-text">system libraries / api targets</text>
 <text x="742" y="120" text-anchor="end" font-family="sans-serif" font-size="22" font-weight="700" fill="#e6edf3" class="gh-text">9.2%</text>
 <text x="18" y="138" font-family="sans-serif" font-size="12" fill="#8b949e" class="gh-muted">13 components · 249 tracked</text>
@@ -344,7 +344,7 @@
 <text x="249.89" y="195.00" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">libobjc / objc runt…</text>
 <rect x="249.89" y="202.00" width="123.57" height="2.00" rx="1" fill="#30363d" class="gh-missing"/>
 </g>
-<g><title>libsystem_pthread · 21 tracked targets · conditional ceiling · 6 unmerged branches · 7 recently merged source PRs awaiting compatibility review</title>
+<g><title>libsystem_pthread · 21 tracked targets · conditional ceiling · 0 unmerged branches · 6 recently merged source PRs awaiting compatibility review</title>
 <rect x="243.89" y="402.19" width="135.57" height="168.81" rx="3" fill="#161b22" class="gh-surface"/>
 <g><title>libsystem_pthread / pthread_create: unimplemented</title>
 <rect x="246.49" y="433.79" width="25.11" height="25.96" rx="1" fill="#30363d" class="gh-missing"/>
@@ -410,8 +410,7 @@
 <rect x="345.16" y="542.44" width="31.69" height="25.96" rx="1" fill="#30363d" class="gh-missing"/>
 </g>
 <rect x="243.89" y="402.19" width="135.57" height="168.81" rx="3" fill="none" stroke="#58a6ff" stroke-width="2"/>
-<rect x="245.89" y="404.19" width="131.57" height="164.81" rx="3" fill="none" stroke="#a371f7" stroke-width="2" stroke-dasharray="5 3"/>
-<text x="372.45" y="564.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">6 WIP · 7 merged</text>
+<text x="372.45" y="564.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#79b8ff">6 merged</text>
 <text x="249.89" y="417.19" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">libsystem_pthread</text>
 <rect x="249.89" y="424.19" width="123.57" height="2.00" rx="1" fill="#30363d" class="gh-missing"/>
 </g>
@@ -775,7 +774,7 @@
 </g>
 <text x="526.80" y="445.92" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">Security / k…</text>
 </g>
-<g><title>libSystem guest model (not dylib) · 8 tracked targets · conditional ceiling · 1 unmerged branches · 1 recently merged source PRs awaiting compatibility review</title>
+<g><title>libSystem guest model (not dylib) · 8 tracked targets · conditional ceiling · 1 unmerged branches · 2 recently merged source PRs awaiting compatibility review</title>
 <rect x="616.46" y="430.92" width="123.54" height="68.04" rx="3" fill="#161b22" class="gh-surface"/>
 <g><title>libSystem guest model (not dylib) / guest offset-checked read trap: synthetic parser/model/probe</title>
 <rect x="619.06" y="462.52" width="28.69" height="16.32" rx="1" fill="#d29922"/>
@@ -803,12 +802,12 @@
 </g>
 <rect x="616.46" y="430.92" width="123.54" height="68.04" rx="3" fill="none" stroke="#58a6ff" stroke-width="2"/>
 <rect x="618.46" y="432.92" width="119.54" height="64.04" rx="3" fill="none" stroke="#a371f7" stroke-width="2" stroke-dasharray="5 3"/>
-<text x="733.00" y="491.96" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">1 WIP · 1 merged</text>
+<text x="733.00" y="491.96" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">1 WIP · 2 merged</text>
 <text x="622.46" y="445.92" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">libSystem guest m…</text>
 <rect x="622.46" y="452.92" width="111.54" height="2.00" rx="1" fill="#30363d" class="gh-missing"/>
 <rect x="622.46" y="452.92" width="111.54" height="2.00" rx="1" fill="#d29922"/>
 </g>
-<g><title>ObjC host prototype (not Apple libobjc) · 8 tracked targets · conditional ceiling · 1 unmerged branches · 1 recently merged source PRs awaiting compatibility review</title>
+<g><title>ObjC host prototype (not Apple libobjc) · 8 tracked targets · conditional ceiling · 0 unmerged branches · 4 recently merged source PRs awaiting compatibility review</title>
 <rect x="616.46" y="502.96" width="123.54" height="68.04" rx="3" fill="#161b22" class="gh-surface"/>
 <g><title>ObjC host prototype (not Apple libobjc) / Clang ObjC2 absolute metadata parsing: synthetic parser/model/probe</title>
 <rect x="619.06" y="534.56" width="28.69" height="16.32" rx="1" fill="#d29922"/>
@@ -835,8 +834,7 @@
 <rect x="708.71" y="552.08" width="28.69" height="16.32" rx="1" fill="#3fb950"/>
 </g>
 <rect x="616.46" y="502.96" width="123.54" height="68.04" rx="3" fill="none" stroke="#58a6ff" stroke-width="2"/>
-<rect x="618.46" y="504.96" width="119.54" height="64.04" rx="3" fill="none" stroke="#a371f7" stroke-width="2" stroke-dasharray="5 3"/>
-<text x="733.00" y="564.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">1 WIP · 1 merged</text>
+<text x="733.00" y="564.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#79b8ff">4 merged</text>
 <text x="622.46" y="517.96" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">ObjC host prototy…</text>
 <rect x="622.46" y="524.96" width="111.54" height="2.00" rx="1" fill="#30363d" class="gh-missing"/>
 <rect x="622.46" y="524.96" width="13.94" height="2.00" rx="1" fill="#3fb950"/>
@@ -849,11 +847,11 @@
 <rect x="18.00" y="643.00" width="724.00" height="4.00" rx="2" fill="#30363d" class="gh-missing"/>
 <rect x="18.00" y="643.00" width="39.78" height="4.00" rx="2" fill="#3fb950"/>
 <rect x="57.78" y="643.00" width="326.20" height="4.00" rx="2" fill="#d29922"/>
-<text x="18" y="662" font-family="sans-serif" font-size="12" fill="#79b8ff">recent engineering: 5/6 areas with source work (NOT verified)</text>
-<text x="742" y="665" text-anchor="end" font-family="sans-serif" font-size="21" font-weight="700" fill="#79b8ff">83.3% activity</text>
+<text x="18" y="662" font-family="sans-serif" font-size="12" fill="#79b8ff">recent engineering: 4/6 areas with source work (NOT verified)</text>
+<text x="742" y="665" text-anchor="end" font-family="sans-serif" font-size="21" font-weight="700" fill="#79b8ff">66.7% activity</text>
 <rect x="18.00" y="670.00" width="724.00" height="3.00" rx="2" fill="#30363d" class="gh-missing"/>
-<rect x="18.00" y="670.00" width="603.33" height="3.00" rx="2" fill="#58a6ff"/>
-<g><title>mach ipc model · 20 tracked targets · conditional ceiling · 1 unmerged branches · 0 recently merged source PRs awaiting compatibility review</title>
+<rect x="18.00" y="670.00" width="482.67" height="3.00" rx="2" fill="#58a6ff"/>
+<g><title>mach ipc model · 20 tracked targets · conditional ceiling · 0 unmerged branches · 5 recently merged source PRs awaiting compatibility review</title>
 <rect x="20.00" y="677.00" width="155.12" height="246.00" rx="3" fill="#161b22" class="gh-surface"/>
 <g><title>mach ipc model / task-local names: synthetic parser/model/probe</title>
 <rect x="22.60" y="708.60" width="36.58" height="41.40" rx="1" fill="#d29922"/>
@@ -915,14 +913,14 @@
 <g><title>mach ipc model / bounded guest VM copy/zero model: synthetic parser/model/probe</title>
 <rect x="135.94" y="879.00" width="36.58" height="41.40" rx="1" fill="#d29922"/>
 </g>
-<rect x="22.00" y="679.00" width="151.12" height="242.00" rx="3" fill="none" stroke="#a371f7" stroke-width="2" stroke-dasharray="5 3"/>
-<text x="168.12" y="916.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">1 WIP</text>
+<rect x="20.00" y="677.00" width="155.12" height="246.00" rx="3" fill="none" stroke="#58a6ff" stroke-width="2"/>
+<text x="168.12" y="916.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#79b8ff">5 merged</text>
 <text x="26.00" y="692.00" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">mach ipc model</text>
 <rect x="26.00" y="699.00" width="143.12" height="2.00" rx="1" fill="#30363d" class="gh-missing"/>
 <rect x="26.00" y="699.00" width="114.50" height="2.00" rx="1" fill="#d29922"/>
 <text x="168.12" y="692.00" text-anchor="end" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#d29922">80%</text>
 </g>
-<g><title>bsd syscall boundary · 17 tracked targets · conditional ceiling · 2 unmerged branches · 0 recently merged source PRs awaiting compatibility review</title>
+<g><title>bsd syscall boundary · 17 tracked targets · conditional ceiling · 0 unmerged branches · 1 recently merged source PRs awaiting compatibility review</title>
 <rect x="179.12" y="677.00" width="131.25" height="246.00" rx="3" fill="#161b22" class="gh-surface"/>
 <g><title>bsd syscall boundary / guest exit: synthetic parser/model/probe</title>
 <rect x="181.72" y="708.60" width="30.61" height="41.40" rx="1" fill="#d29922"/>
@@ -975,13 +973,13 @@
 <g><title>bsd syscall boundary / host syscall trapping: unimplemented</title>
 <rect x="266.56" y="879.00" width="41.22" height="41.40" rx="1" fill="#30363d" class="gh-missing"/>
 </g>
-<rect x="181.12" y="679.00" width="127.25" height="242.00" rx="3" fill="none" stroke="#a371f7" stroke-width="2" stroke-dasharray="5 3"/>
-<text x="303.37" y="916.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">2 WIP</text>
+<rect x="179.12" y="677.00" width="131.25" height="246.00" rx="3" fill="none" stroke="#58a6ff" stroke-width="2"/>
+<text x="303.37" y="916.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#79b8ff">1 merged</text>
 <text x="185.12" y="692.00" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">bsd syscall bounda…</text>
 <rect x="185.12" y="699.00" width="119.25" height="2.00" rx="1" fill="#30363d" class="gh-missing"/>
 <rect x="185.12" y="699.00" width="49.10" height="2.00" rx="1" fill="#d29922"/>
 </g>
-<g><title>dyld / image graph · 17 tracked targets · conditional ceiling · 3 unmerged branches · 0 recently merged source PRs awaiting compatibility review</title>
+<g><title>dyld / image graph · 17 tracked targets · conditional ceiling · 1 unmerged branches · 5 recently merged source PRs awaiting compatibility review</title>
 <rect x="314.37" y="677.00" width="131.25" height="246.00" rx="3" fill="#161b22" class="gh-surface"/>
 <g><title>dyld / image graph / virtual @rpath resolution: synthetic parser/model/probe</title>
 <rect x="316.97" y="708.60" width="30.61" height="41.40" rx="1" fill="#d29922"/>
@@ -1034,14 +1032,15 @@
 <g><title>dyld / image graph / special ordinal binding and dependency finalizer plan: synthetic parser/model/probe</title>
 <rect x="401.81" y="879.00" width="41.22" height="41.40" rx="1" fill="#d29922"/>
 </g>
+<rect x="314.37" y="677.00" width="131.25" height="246.00" rx="3" fill="none" stroke="#58a6ff" stroke-width="2"/>
 <rect x="316.37" y="679.00" width="127.25" height="242.00" rx="3" fill="none" stroke="#a371f7" stroke-width="2" stroke-dasharray="5 3"/>
-<text x="438.63" y="916.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">3 WIP</text>
+<text x="438.63" y="916.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">1 WIP · 5 merged</text>
 <text x="320.37" y="692.00" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">dyld / image graph</text>
 <rect x="320.37" y="699.00" width="119.25" height="2.00" rx="1" fill="#30363d" class="gh-missing"/>
 <rect x="320.37" y="699.00" width="7.01" height="2.00" rx="1" fill="#3fb950"/>
 <rect x="327.39" y="699.00" width="70.15" height="2.00" rx="1" fill="#d29922"/>
 </g>
-<g><title>guest security / isolation · 14 tracked targets · conditional ceiling · 1 unmerged branches · 0 recently merged source PRs awaiting compatibility review</title>
+<g><title>guest security / isolation · 14 tracked targets · conditional ceiling · 0 unmerged branches · 0 recently merged source PRs awaiting compatibility review</title>
 <rect x="449.63" y="677.00" width="210.81" height="125.63" rx="3" fill="#161b22" class="gh-surface"/>
 <g><title>guest security / isolation / bounded input validation: synthetic parser/model/probe</title>
 <rect x="452.23" y="708.60" width="40.16" height="29.68" rx="1" fill="#d29922"/>
@@ -1085,14 +1084,12 @@
 <g><title>guest security / isolation / boot or recovery modification: outside userspace-only scope</title>
 <rect x="607.34" y="770.35" width="50.50" height="29.68" rx="1" fill="#b85c64"/>
 </g>
-<rect x="451.63" y="679.00" width="206.81" height="121.63" rx="3" fill="none" stroke="#a371f7" stroke-width="2" stroke-dasharray="5 3"/>
-<text x="653.44" y="795.63" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">1 WIP</text>
 <text x="455.63" y="692.00" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">guest security / isolation</text>
 <rect x="455.63" y="699.00" width="198.81" height="2.00" rx="1" fill="#30363d" class="gh-missing"/>
 <rect x="455.63" y="699.00" width="42.60" height="2.00" rx="1" fill="#d29922"/>
 <text x="653.44" y="692.00" text-anchor="end" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#d29922">21%</text>
 </g>
-<g><title>mach-o parser and native loader · 13 tracked targets · plausible ceiling · 2 unmerged branches · 2 recently merged source PRs awaiting compatibility review</title>
+<g><title>mach-o parser and native loader · 13 tracked targets · plausible ceiling · 1 unmerged branches · 7 recently merged source PRs awaiting compatibility review</title>
 <rect x="449.63" y="806.63" width="210.81" height="116.37" rx="3" fill="#161b22" class="gh-surface"/>
 <g><title>mach-o parser and native loader / thin arm64 parsing: synthetic parser/model/probe</title>
 <rect x="452.23" y="838.23" width="28.34" height="40.49" rx="1" fill="#d29922"/>
@@ -1135,7 +1132,7 @@
 </g>
 <rect x="449.63" y="806.63" width="210.81" height="116.37" rx="3" fill="none" stroke="#58a6ff" stroke-width="2"/>
 <rect x="451.63" y="808.63" width="206.81" height="112.37" rx="3" fill="none" stroke="#a371f7" stroke-width="2" stroke-dasharray="5 3"/>
-<text x="653.44" y="916.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">2 WIP · 2 merged</text>
+<text x="653.44" y="916.00" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#c9a7ff">1 WIP · 7 merged</text>
 <text x="455.63" y="821.63" font-family="sans-serif" font-size="11.5" font-weight="500" fill="#c9d1d9" class="gh-text">mach-o parser and native …</text>
 <rect x="455.63" y="828.63" width="198.81" height="2.00" rx="1" fill="#30363d" class="gh-missing"/>
 <rect x="455.63" y="828.63" width="61.17" height="2.00" rx="1" fill="#3fb950"/>

@@ -4,12 +4,12 @@
   "repository": "kallmek3nny/ios-27",
   "main_source_sha": "2674b2b42c0b016defc7e9c1dc17b1156ade81eb",
   "method": "unmerged source diffs and recently merged source evidence; neither auto-promotes compatibility",
-  "candidates_checked": 15,
-  "candidate_count": 15,
+  "candidates_checked": 1,
+  "candidate_count": 1,
   "candidates": [
     {
       "branch": "codex/cpu-limit-expiry",
-      "sha": "12876c0cefc905b1015154c0a5b433a84e8d629c",
+      "sha": "f2e6d284f61ac4be4dd3a6ebe168bedbf1e15d9b",
       "url": "https://github.com/kallmek3nny/ios-27/pull/126",
       "pr_number": 126,
       "ci": "passing_checks",
@@ -96,531 +96,15 @@
           ]
         }
       ]
-    },
-    {
-      "branch": "phase23c-objc-native-bridge",
-      "sha": "f6c0ee963e3978ddf47bb071056ab59067cc04ff",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/94",
-      "pr_number": 94,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 11,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "objc-host-model",
-          "source_files": 2,
-          "fixture_files": 6,
-          "additions": 771,
-          "deletions": 0,
-          "symbols_preview": [],
-          "example_paths": [
-            "include/ios27/phase23c_bridge.h",
-            "src/phase23c_bridge.c",
-            "tests/phase23c-category.m",
-            "tests/phase23c-other.m"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase23d-syscall-mach-bridge-20261029",
-      "sha": "72e3f24e5f81309426b6f21c47ab8dd6a1cf5d48",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/95",
-      "pr_number": 95,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 12,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "bsd-calls",
-          "source_files": 2,
-          "fixture_files": 7,
-          "additions": 1021,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_23d_free",
-            "ios27_23d_get_stats",
-            "ios27_23d_memory_protect",
-            "ios27_23d_memory_read",
-            "ios27_23d_memory_write",
-            "ios27_23d_new",
-            "ios27_23d_process_create",
-            "ios27_23d_process_destroy",
-            "ios27_23d_seed",
-            "ios27_23d_service_destroy",
-            "ios27_23d_service_grant",
-            "ios27_23d_service_register"
-          ],
-          "example_paths": [
-            "include/ios27/phase23d_bridge.h",
-            "src/phase23d_bridge.c",
-            "tests/phase23d-arm64-client.c",
-            "tests/phase23d-arm64-echo.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase23e/native-app-integration-harness",
-      "sha": "77cb73c4836cd336218143d689d1d27ed5c9b8a9",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/93",
-      "pr_number": 93,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 7,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "mach-o",
-          "source_files": 2,
-          "fixture_files": 3,
-          "additions": 961,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_23e_application_probe",
-            "ios27_23e_library_stress"
-          ],
-          "example_paths": [
-            "include/ios27/phase23e_harness.h",
-            "src/phase23e_harness.c",
-            "tests/phase23e-check.c",
-            "tests/phase23e-fixtures.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase23a-incremental-dyld-namespaces",
-      "sha": "280b1daed6f8724213e1e036eae17601b372cd85",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/92",
-      "pr_number": 92,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 6,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "dyld-engine",
-          "source_files": 2,
-          "fixture_files": 2,
-          "additions": 991,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_phase23a_close",
-            "ios27_phase23a_create",
-            "ios27_phase23a_destroy",
-            "ios27_phase23a_diagnostics_read",
-            "ios27_phase23a_flat_symbol",
-            "ios27_phase23a_open",
-            "ios27_phase23a_reference_count",
-            "ios27_phase23a_symbol"
-          ],
-          "example_paths": [
-            "include/ios27/phase23a_loader.h",
-            "src/phase23a_loader.c",
-            "tests/phase23a-integration.c",
-            "tools/phase23a-verify.py"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase22e-mach-ipc-mig",
-      "sha": "ad180562e914dcd2c74875dfb0933f4fb9ca6ab9",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/87",
-      "pr_number": 87,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 12,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "mach-ipc",
-          "source_files": 2,
-          "fixture_files": 7,
-          "additions": 1448,
-          "deletions": 0,
-          "symbols_preview": [],
-          "example_paths": [
-            "include/ios27/phase22e_ipc.h",
-            "src/phase22e_ipc.c",
-            "tests/phase22e-generated.h",
-            "tests/phase22e-negative.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "agent/phase22c-transactional-dyld-graph",
-      "sha": "1a277ef5e8293a193339be238dc917f805771342",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/83",
-      "pr_number": 83,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 10,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "dyld-engine",
-          "source_files": 2,
-          "fixture_files": 5,
-          "additions": 1302,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_22c_acquire",
-            "ios27_22c_create",
-            "ios27_22c_create_with_paths",
-            "ios27_22c_destroy",
-            "ios27_22c_initialize",
-            "ios27_22c_load",
-            "ios27_22c_order",
-            "ios27_22c_pins",
-            "ios27_22c_release",
-            "ios27_22c_resolve",
-            "ios27_22c_symbol",
-            "ios27_22c_unload"
-          ],
-          "example_paths": [
-            "include/ios27/phase22c_graph.h",
-            "src/phase22c_graph.c",
-            "tests/phase22c-compiled.c",
-            "tests/phase22c-fixture-consumer.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase22a-guest-address-spaces",
-      "sha": "7e29a48f2fd65611aa586af647bd15cd030ee370",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/85",
-      "pr_number": 85,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 14,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "sandbox",
-          "source_files": 3,
-          "fixture_files": 9,
-          "additions": 1109,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_22a_close",
-            "ios27_22a_copyin",
-            "ios27_22a_copyout",
-            "ios27_22a_create",
-            "ios27_22a_destroy",
-            "ios27_22a_fail_map_after",
-            "ios27_22a_fail_stage",
-            "ios27_22a_map",
-            "ios27_22a_map_stack",
-            "ios27_22a_pin",
-            "ios27_22a_probe",
-            "ios27_22a_protect"
-          ],
-          "example_paths": [
-            "include/ios27/phase22a_space.h",
-            "src/phase22a_child.c",
-            "src/phase22a_space.c",
-            "tests/phase22a-darwin.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase22b-darwin-bsd-capability-20261028",
-      "sha": "e909e8faed23689941bd13caebc97e7b3e5d6c69",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/86",
-      "pr_number": 86,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 7,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "bsd-calls",
-          "source_files": 2,
-          "fixture_files": 3,
-          "additions": 642,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_22b_advance",
-            "ios27_22b_capture",
-            "ios27_22b_create",
-            "ios27_22b_destroy",
-            "ios27_22b_dispatch",
-            "ios27_22b_errno",
-            "ios27_22b_interrupt",
-            "ios27_22b_metadata_fd",
-            "ios27_22b_preopen",
-            "ios27_22b_set_clock",
-            "ios27_22b_stdin"
-          ],
-          "example_paths": [
-            "include/ios27/phase22b_syscalls.h",
-            "src/phase22b_syscalls.c",
-            "tests/phase22b-darwin-fixture.c",
-            "tests/phase22b-integration.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase21j-deterministic-sync-diagnostics",
-      "sha": "9e15234388e206983bdf73dd57a3628f2d6ae037",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/77",
-      "pr_number": 77,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 36,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-pthread",
-          "source_files": 6,
-          "fixture_files": 27,
-          "additions": 4440,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_21j_acquire",
-            "ios27_21j_acquire_injected",
-            "ios27_21j_audit",
-            "ios27_21j_create",
-            "ios27_21j_destroy",
-            "ios27_21j_export",
-            "ios27_21j_lockorder_acquire",
-            "ios27_21j_lockorder_audit",
-            "ios27_21j_lockorder_cancel_wait",
-            "ios27_21j_lockorder_create",
-            "ios27_21j_lockorder_destroy",
-            "ios27_21j_lockorder_edge"
-          ],
-          "example_paths": [
-            "include/ios27/libsystem21j_diagnostics.h",
-            "include/ios27/libsystem21j_lockorder.h",
-            "include/ios27/libsystem21j_schedule.h",
-            "src/libsystem21j_diagnostics.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase21f-fifo-mutex-20261028",
-      "sha": "6acea7b2995ce6255f7e710734644940e9b225c1",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/78",
-      "pr_number": 78,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 24,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-pthread",
-          "source_files": 2,
-          "fixture_files": 20,
-          "additions": 2127,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_21f_mutex_create",
-            "ios27_21f_mutex_destroy",
-            "ios27_21f_mutex_info",
-            "ios27_21f_mutex_lock",
-            "ios27_21f_mutex_trylock",
-            "ios27_21f_mutex_unlock",
-            "ios27_21f_runtime_create",
-            "ios27_21f_runtime_destroy",
-            "ios27_21f_runtime_stats"
-          ],
-          "example_paths": [
-            "include/ios27/libsystem21f_mutex.h",
-            "src/libsystem21f_mutex.c",
-            "tests/phase21f-adversarial.c",
-            "tests/phase21f-cancel-storm.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "agent/phase21i-darwin-pthread-abi",
-      "sha": "b552d849941698465ae2030cb0e5bb0895edf449",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/80",
-      "pr_number": 80,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 25,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-pthread",
-          "source_files": 6,
-          "fixture_files": 17,
-          "additions": 2688,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_21i_create",
-            "ios27_21i_create_apple_lp64_attrs",
-            "ios27_21i_create_checked",
-            "ios27_21i_destroy",
-            "ios27_21i_dispatch",
-            "ios27_21i_dispatch_arm64",
-            "ios27_21i_dispatch_arm64_n",
-            "ios27_21i_errno_to_darwin",
-            "ios27_21i_get_stats",
-            "ios27_21i_lookup",
-            "ios27_21i_verify"
-          ],
-          "example_paths": [
-            "include/ios27/libsystem21i_abi.h",
-            "include/ios27/libsystem21i_arm64.h",
-            "include/ios27/libsystem21i_errno.h",
-            "src/libsystem21i_abi.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "feat/phase21d-fair-rwlock-once",
-      "sha": "9ef58a1bf4cc0eeef65853f66325720176b5a36b",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/73",
-      "pr_number": 73,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 17,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-pthread",
-          "source_files": 2,
-          "fixture_files": 13,
-          "additions": 2534,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_21d_create",
-            "ios27_21d_destroy",
-            "ios27_21d_once",
-            "ios27_21d_rdlock",
-            "ios27_21d_runtime_create",
-            "ios27_21d_runtime_destroy",
-            "ios27_21d_timedrdlock",
-            "ios27_21d_timedwrlock",
-            "ios27_21d_tryrdlock",
-            "ios27_21d_trywrlock",
-            "ios27_21d_unlock",
-            "ios27_21d_usage"
-          ],
-          "example_paths": [
-            "include/ios27/libsystem21d_rw_once.h",
-            "src/libsystem21d_rw_once.c",
-            "tests/phase21d-cancel.c",
-            "tests/phase21d-darwin.c"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase21a/darwin-pthread-abi-bridge",
-      "sha": "9da58aba0436a2a4427f8e73d4b09803a9134025",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/69",
-      "pr_number": 69,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 24,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-pthread",
-          "source_files": 2,
-          "fixture_files": 20,
-          "additions": 3007,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_21a_attach_thread",
-            "ios27_21a_call",
-            "ios27_21a_create",
-            "ios27_21a_create_regions",
-            "ios27_21a_destroy",
-            "ios27_21a_detach_thread",
-            "ios27_21a_register_once",
-            "ios27_21a_release_once",
-            "ios27_21a_validate",
-            "ios27_21a_validate_access"
-          ],
-          "example_paths": [
-            "include/ios27/libsystem21a_abi.h",
-            "src/libsystem21a_abi.c",
-            "tests/phase21a-adversarial.c",
-            "tests/phase21a-arm64-cpp.cpp"
-          ]
-        }
-      ]
-    },
-    {
-      "branch": "phase21e-exit-cancellation-20261028",
-      "sha": "298e5e8bcf283d9f6babba798f1f3ae0fb89505e",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/76",
-      "pr_number": 76,
-      "ci": "passing_checks",
-      "status": "candidate changes, NOT verified API support",
-      "files_checked": 7,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-pthread",
-          "source_files": 1,
-          "fixture_files": 5,
-          "additions": 358,
-          "deletions": 11,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/libsystem21e_tls.c",
-            "tests/phase21e-cross-runtime-thread-exit.c",
-            "tests/phase21e-exit-token-boundary.c",
-            "tests/phase21e-pthread-error-rollback.c"
-          ]
-        }
-      ]
     }
   ],
   "groups": {
-    "bsd-calls": [
-      {
-        "branch": "phase23d-syscall-mach-bridge-20261029",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/95",
-        "source_files": 2,
-        "fixture_files": 7,
-        "ci": "passing_checks"
-      },
-      {
-        "branch": "phase22b-darwin-bsd-capability-20261028",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/86",
-        "source_files": 2,
-        "fixture_files": 3,
-        "ci": "passing_checks"
-      }
-    ],
     "dyld-engine": [
       {
         "branch": "codex/cpu-limit-expiry",
         "url": "https://github.com/kallmek3nny/ios-27/pull/126",
         "source_files": 3,
         "fixture_files": 0,
-        "ci": "passing_checks"
-      },
-      {
-        "branch": "phase23a-incremental-dyld-namespaces",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/92",
-        "source_files": 2,
-        "fixture_files": 2,
-        "ci": "passing_checks"
-      },
-      {
-        "branch": "agent/phase22c-transactional-dyld-graph",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/83",
-        "source_files": 2,
-        "fixture_files": 5,
         "ci": "passing_checks"
       }
     ],
@@ -633,90 +117,12 @@
         "ci": "passing_checks"
       }
     ],
-    "libsystem-pthread": [
-      {
-        "branch": "phase21j-deterministic-sync-diagnostics",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/77",
-        "source_files": 6,
-        "fixture_files": 27,
-        "ci": "passing_checks"
-      },
-      {
-        "branch": "phase21f-fifo-mutex-20261028",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/78",
-        "source_files": 2,
-        "fixture_files": 20,
-        "ci": "passing_checks"
-      },
-      {
-        "branch": "agent/phase21i-darwin-pthread-abi",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/80",
-        "source_files": 6,
-        "fixture_files": 17,
-        "ci": "passing_checks"
-      },
-      {
-        "branch": "feat/phase21d-fair-rwlock-once",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/73",
-        "source_files": 2,
-        "fixture_files": 13,
-        "ci": "passing_checks"
-      },
-      {
-        "branch": "phase21a/darwin-pthread-abi-bridge",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/69",
-        "source_files": 2,
-        "fixture_files": 20,
-        "ci": "passing_checks"
-      },
-      {
-        "branch": "phase21e-exit-cancellation-20261028",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/76",
-        "source_files": 1,
-        "fixture_files": 5,
-        "ci": "passing_checks"
-      }
-    ],
-    "mach-ipc": [
-      {
-        "branch": "phase22e-mach-ipc-mig",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/87",
-        "source_files": 2,
-        "fixture_files": 7,
-        "ci": "passing_checks"
-      }
-    ],
     "mach-o": [
       {
         "branch": "codex/cpu-limit-expiry",
         "url": "https://github.com/kallmek3nny/ios-27/pull/126",
         "source_files": 2,
         "fixture_files": 0,
-        "ci": "passing_checks"
-      },
-      {
-        "branch": "phase23e/native-app-integration-harness",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/93",
-        "source_files": 2,
-        "fixture_files": 3,
-        "ci": "passing_checks"
-      }
-    ],
-    "objc-host-model": [
-      {
-        "branch": "phase23c-objc-native-bridge",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/94",
-        "source_files": 2,
-        "fixture_files": 6,
-        "ci": "passing_checks"
-      }
-    ],
-    "sandbox": [
-      {
-        "branch": "phase22a-guest-address-spaces",
-        "url": "https://github.com/kallmek3nny/ios-27/pull/85",
-        "source_files": 3,
-        "fixture_files": 9,
         "ci": "passing_checks"
       }
     ],
@@ -730,393 +136,8 @@
       }
     ]
   },
-  "recent_merged_count": 21,
+  "recent_merged_count": 27,
   "recent_merged": [
-    {
-      "branch": "merged-pr-125",
-      "sha": "da57cfcac118d45c61f894ed0a589c36adfcc434",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/125",
-      "pr_number": 125,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 4,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 1,
-          "fixture_files": 1,
-          "additions": 160,
-          "deletions": 45,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/process.c",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T21:07:54Z"
-    },
-    {
-      "branch": "merged-pr-124",
-      "sha": "30e571995864348ca28617dde9e9dbe329699573",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/124",
-      "pr_number": 124,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 5,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 3,
-          "fixture_files": 1,
-          "additions": 166,
-          "deletions": 17,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/loader.c",
-            "src/process.c",
-            "src/process_internal.h",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T20:43:20Z"
-    },
-    {
-      "branch": "merged-pr-123",
-      "sha": "2148d9e7aff8dbc20196ea3c52b2a0c1b6991388",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/123",
-      "pr_number": 123,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 5,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 3,
-          "fixture_files": 1,
-          "additions": 169,
-          "deletions": 16,
-          "symbols_preview": [
-            "ios27_process_fair_policy"
-          ],
-          "example_paths": [
-            "src/loader.c",
-            "src/process.c",
-            "src/process_internal.h",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T20:08:28Z"
-    },
-    {
-      "branch": "merged-pr-122",
-      "sha": "ab35502dce263217d2643e4f226e8d19d46806a1",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/122",
-      "pr_number": 122,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 5,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 3,
-          "fixture_files": 1,
-          "additions": 136,
-          "deletions": 13,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/loader.c",
-            "src/process.c",
-            "src/process_internal.h",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T19:26:52Z"
-    },
-    {
-      "branch": "merged-pr-121",
-      "sha": "035e4529981bf8bf662c28904db293f09982d283",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/121",
-      "pr_number": 121,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 4,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 2,
-          "fixture_files": 1,
-          "additions": 101,
-          "deletions": 13,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/loader.c",
-            "src/process.c",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T18:35:26Z"
-    },
-    {
-      "branch": "merged-pr-120",
-      "sha": "0291d9ffb05633b07d6f1f58f4b1b946f9b19398",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/120",
-      "pr_number": 120,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 3,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 1,
-          "fixture_files": 1,
-          "additions": 44,
-          "deletions": 12,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/loader.c",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T17:58:30Z"
-    },
-    {
-      "branch": "merged-pr-119",
-      "sha": "1311b5d69d060594d6beacc07fb7f70bfa8bcf45",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/119",
-      "pr_number": 119,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 3,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 1,
-          "fixture_files": 1,
-          "additions": 189,
-          "deletions": 14,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/loader.c",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T17:33:13Z"
-    },
-    {
-      "branch": "merged-pr-118",
-      "sha": "610dd7b996d39e32edc30a77309ca0d94d3da0c2",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/118",
-      "pr_number": 118,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 3,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 1,
-          "fixture_files": 1,
-          "additions": 64,
-          "deletions": 11,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/loader.c",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T17:00:58Z"
-    },
-    {
-      "branch": "merged-pr-117",
-      "sha": "4c49f603354ae27421701b63d43599dff86a8726",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/117",
-      "pr_number": 117,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 5,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 3,
-          "fixture_files": 1,
-          "additions": 265,
-          "deletions": 5,
-          "symbols_preview": [
-            "ios27_process_install_loader_filter"
-          ],
-          "example_paths": [
-            "src/loader.c",
-            "src/process.c",
-            "src/process_internal.h",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T16:03:20Z"
-    },
-    {
-      "branch": "merged-pr-116",
-      "sha": "676d6611af6e31df449cfa03478c68f589459335",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/116",
-      "pr_number": 116,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 4,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "unclassified",
-          "source_files": 1,
-          "fixture_files": 1,
-          "additions": 185,
-          "deletions": 4,
-          "symbols_preview": [],
-          "example_paths": [
-            "src/loader.c",
-            "tests/test_process.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-11-01T14:31:29Z"
-    },
-    {
-      "branch": "merged-pr-115",
-      "sha": "ec63735adc7b87c5755738b2ed0fb9e18e61eac3",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/115",
-      "pr_number": 115,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 11,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "mach-o",
-          "source_files": 1,
-          "fixture_files": 0,
-          "additions": 40,
-          "deletions": 3,
-          "symbols_preview": [
-            "ios27_native_handoff"
-          ],
-          "example_paths": [
-            "src/runner.c"
-          ]
-        },
-        {
-          "group_id": "unclassified",
-          "source_files": 4,
-          "fixture_files": 2,
-          "additions": 1213,
-          "deletions": 146,
-          "symbols_preview": [
-            "ios27_launch_payload_close",
-            "ios27_launch_payload_create",
-            "ios27_launch_payload_open",
-            "ios27_native_handoff",
-            "ios27_process_close_outside",
-            "ios27_process_install_filter",
-            "ios27_process_report",
-            "ios27_process_supervise",
-            "ios27_process_supervise_exec",
-            "ios27_run_executable_exec"
-          ],
-          "example_paths": [
-            "include/ios27/process.h",
-            "src/loader.c",
-            "src/process.c",
-            "src/process_internal.h"
-          ]
-        }
-      ],
-      "merged_at": "2026-10-31T21:43:46Z"
-    },
-    {
-      "branch": "merged-pr-114",
-      "sha": "92aa94e7a48d28f96ac857402d6da365417882e9",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/114",
-      "pr_number": 114,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 11,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "mach-o",
-          "source_files": 1,
-          "fixture_files": 0,
-          "additions": 56,
-          "deletions": 9,
-          "symbols_preview": [
-            "ios27_run_executable_contained",
-            "ios27_run_executable_context"
-          ],
-          "example_paths": [
-            "src/runner.c"
-          ]
-        },
-        {
-          "group_id": "unclassified",
-          "source_files": 4,
-          "fixture_files": 2,
-          "additions": 911,
-          "deletions": 3,
-          "symbols_preview": [
-            "ios27_process_supervise",
-            "ios27_run_executable_contained"
-          ],
-          "example_paths": [
-            "include/ios27/process.h",
-            "src/main.c",
-            "src/process.c",
-            "src/process_internal.h"
-          ]
-        }
-      ],
-      "merged_at": "2026-10-31T19:28:16Z"
-    },
-    {
-      "branch": "merged-pr-91",
-      "sha": "fc6267fc4c1017f5184251f81e8f62aabb1b164d",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/91",
-      "pr_number": 91,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 9,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-host-model",
-          "source_files": 2,
-          "fixture_files": 2,
-          "additions": 4,
-          "deletions": 4,
-          "symbols_preview": [],
-          "example_paths": [
-            "include/ios27/libsystem20e_services.h",
-            "src/libsystem20e_services.c",
-            "tests/phase20e-darwin-fixture.c",
-            "tests/phase20e-standalone.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-10-29T10:41:02Z"
-    },
     {
       "branch": "merged-pr-84",
       "sha": "94c1c84782b47959b05024d3253082ce9a212d9b",
@@ -1145,83 +166,6 @@
       "merged_at": "2026-10-29T00:22:29Z"
     },
     {
-      "branch": "merged-pr-81",
-      "sha": "6a95c1a393c3c5e50a0bdca477880b35da436656",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/81",
-      "pr_number": 81,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 7,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-pthread",
-          "source_files": 2,
-          "fixture_files": 3,
-          "additions": 872,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_21g_cond_broadcast",
-            "ios27_21g_cond_signal",
-            "ios27_21g_cond_stats",
-            "ios27_21g_cond_timedwait",
-            "ios27_21g_cond_wait",
-            "ios27_21g_create",
-            "ios27_21g_destroy",
-            "ios27_21g_mutex_lock",
-            "ios27_21g_mutex_trylock",
-            "ios27_21g_mutex_unlock",
-            "ios27_21g_runtime_create",
-            "ios27_21g_runtime_destroy"
-          ],
-          "example_paths": [
-            "include/ios27/libsystem21g_cond.h",
-            "src/libsystem21g_cond.c",
-            "tests/phase21g-darwin-arm64.c",
-            "tests/phase21g-stress.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-10-28T21:16:51Z"
-    },
-    {
-      "branch": "merged-pr-79",
-      "sha": "302a34581d62fb43da479c100150c0e3cb27fe6e",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/79",
-      "pr_number": 79,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 11,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-pthread",
-          "source_files": 2,
-          "fixture_files": 7,
-          "additions": 672,
-          "deletions": 0,
-          "symbols_preview": [
-            "ios27_21h_get_stats",
-            "ios27_21h_lock",
-            "ios27_21h_object_close",
-            "ios27_21h_object_create",
-            "ios27_21h_object_destroy",
-            "ios27_21h_runtime_create",
-            "ios27_21h_runtime_destroy",
-            "ios27_21h_trylock",
-            "ios27_21h_unlock"
-          ],
-          "example_paths": [
-            "include/ios27/libsystem21h_lifecycle.h",
-            "src/libsystem21h_lifecycle.c",
-            "tests/phase21h-cancel.c",
-            "tests/phase21h-darwin-arm64.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-10-28T21:15:49Z"
-    },
-    {
       "branch": "merged-pr-75",
       "sha": "bed479092c72f102aa92dbd9acef0e9aa78b1aa0",
       "url": "https://github.com/kallmek3nny/ios-27/pull/75",
@@ -1247,33 +191,6 @@
         }
       ],
       "merged_at": "2026-10-28T20:14:11Z"
-    },
-    {
-      "branch": "merged-pr-74",
-      "sha": "b12037d69592a5561d7b9828f068d3a36c007e35",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/74",
-      "pr_number": 74,
-      "ci": "merged_not_compat_verified",
-      "status": "merged source; compatibility review pending",
-      "files_checked": 9,
-      "possibly_truncated": false,
-      "groups": [
-        {
-          "group_id": "libsystem-pthread",
-          "source_files": 2,
-          "fixture_files": 6,
-          "additions": 405,
-          "deletions": 22,
-          "symbols_preview": [],
-          "example_paths": [
-            "include/ios27/libsystem21e_tls.h",
-            "src/libsystem21e_tls.c",
-            "tests/phase21e-cross-runtime-thread-exit.c",
-            "tests/phase21e-destructor-order.c"
-          ]
-        }
-      ],
-      "merged_at": "2026-10-28T20:05:34Z"
     },
     {
       "branch": "merged-pr-70",
@@ -1316,6 +233,193 @@
       "merged_at": "2026-10-28T19:59:38Z"
     },
     {
+      "branch": "merged-pr-67",
+      "sha": "ab794912355e89f02ddd82c6c58658b432fc1f9e",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/67",
+      "pr_number": 67,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 7,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "objc-host-model",
+          "source_files": 2,
+          "fixture_files": 4,
+          "additions": 938,
+          "deletions": 0,
+          "symbols_preview": [
+            "ios27_objc20c_alloc",
+            "ios27_objc20c_autorelease",
+            "ios27_objc20c_create",
+            "ios27_objc20c_destroy",
+            "ios27_objc20c_get_stats",
+            "ios27_objc20c_pool_pop",
+            "ios27_objc20c_pool_push",
+            "ios27_objc20c_release",
+            "ios27_objc20c_retain",
+            "ios27_objc20c_retain_count",
+            "ios27_objc20c_strong_store",
+            "ios27_objc20c_validate"
+          ],
+          "example_paths": [
+            "include/ios27/objc20c_lifetime.h",
+            "src/objc20c_lifetime.c",
+            "tests/phase20c-compiled-host.c",
+            "tests/phase20c-compiled.m"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T19:24:38Z"
+    },
+    {
+      "branch": "merged-pr-64",
+      "sha": "3252d111e12d96f0fea5b484c61e379abd4e279a",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/64",
+      "pr_number": 64,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 7,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "libsystem-pthread",
+          "source_files": 2,
+          "fixture_files": 4,
+          "additions": 983,
+          "deletions": 0,
+          "symbols_preview": [
+            "ios27_20d_cancel_point",
+            "ios27_20d_cancel_request",
+            "ios27_20d_cond_signal",
+            "ios27_20d_cond_wait",
+            "ios27_20d_create",
+            "ios27_20d_destroy",
+            "ios27_20d_getspecific",
+            "ios27_20d_key_create",
+            "ios27_20d_key_delete",
+            "ios27_20d_mutex_lock",
+            "ios27_20d_mutex_trylock",
+            "ios27_20d_mutex_unlock"
+          ],
+          "example_paths": [
+            "include/ios27/libsystem20d_threads.h",
+            "src/libsystem20d_threads.c",
+            "tests/phase20d-arm64-abi.c",
+            "tests/phase20d-edge.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T19:20:45Z"
+    },
+    {
+      "branch": "merged-pr-62",
+      "sha": "5b41efa301ccb07a605403fd1c4e95dfbae71a9e",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/62",
+      "pr_number": 62,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 6,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "libsystem-host-model",
+          "source_files": 2,
+          "fixture_files": 3,
+          "additions": 558,
+          "deletions": 0,
+          "symbols_preview": [
+            "ios27_20e_advance_time",
+            "ios27_20e_calloc",
+            "ios27_20e_close",
+            "ios27_20e_free",
+            "ios27_20e_getenv",
+            "ios27_20e_gettimeofday",
+            "ios27_20e_guest_ptr",
+            "ios27_20e_init",
+            "ios27_20e_lseek",
+            "ios27_20e_malloc",
+            "ios27_20e_mmap",
+            "ios27_20e_mprotect"
+          ],
+          "example_paths": [
+            "include/ios27/libsystem20e_services.h",
+            "src/libsystem20e_services.c",
+            "tests/phase20e-darwin-fixture.c",
+            "tests/phase20e-standalone.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T19:22:22Z"
+    },
+    {
+      "branch": "merged-pr-81",
+      "sha": "6a95c1a393c3c5e50a0bdca477880b35da436656",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/81",
+      "pr_number": 81,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 7,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "libsystem-pthread",
+          "source_files": 2,
+          "fixture_files": 3,
+          "additions": 872,
+          "deletions": 0,
+          "symbols_preview": [
+            "ios27_21g_cond_broadcast",
+            "ios27_21g_cond_signal",
+            "ios27_21g_cond_stats",
+            "ios27_21g_cond_timedwait",
+            "ios27_21g_cond_wait",
+            "ios27_21g_create",
+            "ios27_21g_destroy",
+            "ios27_21g_mutex_lock",
+            "ios27_21g_mutex_trylock",
+            "ios27_21g_mutex_unlock",
+            "ios27_21g_runtime_create",
+            "ios27_21g_runtime_destroy"
+          ],
+          "example_paths": [
+            "include/ios27/libsystem21g_cond.h",
+            "src/libsystem21g_cond.c",
+            "tests/phase21g-darwin-arm64.c",
+            "tests/phase21g-stress.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T21:16:51Z"
+    },
+    {
+      "branch": "merged-pr-74",
+      "sha": "b12037d69592a5561d7b9828f068d3a36c007e35",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/74",
+      "pr_number": 74,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 9,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "libsystem-pthread",
+          "source_files": 2,
+          "fixture_files": 6,
+          "additions": 405,
+          "deletions": 22,
+          "symbols_preview": [],
+          "example_paths": [
+            "include/ios27/libsystem21e_tls.h",
+            "src/libsystem21e_tls.c",
+            "tests/phase21e-cross-runtime-thread-exit.c",
+            "tests/phase21e-destructor-order.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T20:05:34Z"
+    },
+    {
       "branch": "merged-pr-72",
       "sha": "86645688a035874587739102189f9a8014a6e3e1",
       "url": "https://github.com/kallmek3nny/ios-27/pull/72",
@@ -1356,83 +460,673 @@
       "merged_at": "2026-10-28T19:56:54Z"
     },
     {
-      "branch": "merged-pr-71",
-      "sha": "f537b71ce1aba4cc1146abb46e353e1e4114e087",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/71",
-      "pr_number": 71,
+      "branch": "merged-pr-63",
+      "sha": "809381d1f0e36e786f4b2482b919075e0a5dbd7f",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/63",
+      "pr_number": 63,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 9,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "objc-host-model",
+          "source_files": 3,
+          "fixture_files": 4,
+          "additions": 655,
+          "deletions": 0,
+          "symbols_preview": [
+            "ios27_objc20b_alloc",
+            "ios27_objc20b_bind",
+            "ios27_objc20b_create",
+            "ios27_objc20b_destroy",
+            "ios27_objc20b_register",
+            "ios27_objc20b_release",
+            "ios27_objc20b_replace",
+            "ios27_objc20b_resolve",
+            "ios27_objc20b_resolve_global",
+            "ios27_objc20b_resolve_super_global",
+            "ios27_objc20b_selector",
+            "ios27_objc20b_send_words"
+          ],
+          "example_paths": [
+            "include/ios27/objc20b_dispatch.h",
+            "src/objc20b_dispatch.c",
+            "src/objc20b_entry.S",
+            "tests/phase20b-clang.m"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T19:21:00Z"
+    },
+    {
+      "branch": "merged-pr-57",
+      "sha": "a4441f26a78e264271fb8ad3b0ba62b69c11584d",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/57",
+      "pr_number": 57,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 13,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "libsystem-host-model",
+          "source_files": 2,
+          "fixture_files": 0,
+          "additions": 192,
+          "deletions": 0,
+          "symbols_preview": [
+            "ios27_libsystem_create",
+            "ios27_libsystem_destroy",
+            "ios27_libsystem_free",
+            "ios27_libsystem_guest",
+            "ios27_libsystem_heap_state",
+            "ios27_libsystem_malloc",
+            "ios27_libsystem_output",
+            "ios27_libsystem_stdin",
+            "ios27_libsystem_syscall"
+          ],
+          "example_paths": [
+            "include/ios27/libsystem_user.h",
+            "src/libsystem_user.c"
+          ]
+        },
+        {
+          "group_id": "objc-host-model",
+          "source_files": 6,
+          "fixture_files": 3,
+          "additions": 1080,
+          "deletions": 0,
+          "symbols_preview": [
+            "ios27_objc_alloc",
+            "ios27_objc_class_index",
+            "ios27_objc_counts",
+            "ios27_objc_lookup",
+            "ios27_objc_metadata_inspect",
+            "ios27_objc_register_classes",
+            "ios27_objc_register_metadata",
+            "ios27_objc_release",
+            "ios27_objc_runtime_create",
+            "ios27_objc_runtime_destroy",
+            "ios27_objc_selector",
+            "ios27_objc_send"
+          ],
+          "example_paths": [
+            "include/ios27/objc_bridge.h",
+            "include/ios27/objc_metadata.h",
+            "include/ios27/objc_runtime.h",
+            "src/objc_bridge.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T18:10:37Z"
+    },
+    {
+      "branch": "merged-pr-56",
+      "sha": "681fef8b390096eb7253c4029e491e59e0446389",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/56",
+      "pr_number": 56,
       "ci": "merged_not_compat_verified",
       "status": "merged source; compatibility review pending",
       "files_checked": 7,
       "possibly_truncated": false,
       "groups": [
         {
-          "group_id": "libsystem-pthread",
-          "source_files": 2,
-          "fixture_files": 3,
-          "additions": 774,
-          "deletions": 0,
+          "group_id": "mach-ipc",
+          "source_files": 4,
+          "fixture_files": 2,
+          "additions": 852,
+          "deletions": 22,
           "symbols_preview": [
-            "ios27_21b_attr_init",
-            "ios27_21b_attr_validate",
-            "ios27_21b_runtime_create",
-            "ios27_21b_runtime_destroy",
-            "ios27_21b_runtime_usage",
-            "ios27_21b_runtime_wait_idle",
-            "ios27_21b_thread_create",
-            "ios27_21b_thread_detach",
-            "ios27_21b_thread_equal",
-            "ios27_21b_thread_info",
-            "ios27_21b_thread_join",
-            "ios27_21b_thread_self"
+            "ios27_mach_v2_allocate",
+            "ios27_mach_v2_allocate_unlocked",
+            "ios27_mach_v2_destroy",
+            "ios27_mach_v2_destroy_unlocked",
+            "ios27_mach_v2_drop_send",
+            "ios27_mach_v2_drop_send_once",
+            "ios27_mach_v2_drop_send_once_unlocked",
+            "ios27_mach_v2_drop_send_unlocked",
+            "ios27_mach_v2_exception_get",
+            "ios27_mach_v2_exception_get_unlocked",
+            "ios27_mach_v2_exception_raise",
+            "ios27_mach_v2_exception_raise_unlocked"
           ],
           "example_paths": [
-            "include/ios27/libsystem21b_lifecycle.h",
-            "src/libsystem21b_lifecycle.c",
-            "tests/phase21b-darwin-arm64.c",
-            "tests/phase21b-native.c"
+            "include/ios27/darwin_mach_abi.h",
+            "include/ios27/mach_v2.h",
+            "src/darwin_mach_abi.c",
+            "src/mach_v2.c"
           ]
         }
       ],
-      "merged_at": "2026-10-28T19:54:07Z"
+      "merged_at": "2026-10-28T18:01:05Z"
+    },
+    {
+      "branch": "merged-pr-55",
+      "sha": "5c30e2ac31cd3dc12440cd3ee6ae207ab68af985",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/55",
+      "pr_number": 55,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 5,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "mach-o",
+          "source_files": 2,
+          "fixture_files": 2,
+          "additions": 1111,
+          "deletions": 9,
+          "symbols_preview": [
+            "ios27_darwin_arm64_apply_batch",
+            "ios27_darwin_link_objects"
+          ],
+          "example_paths": [
+            "include/ios27/darwin_branch26.h",
+            "src/darwin_branch26.c",
+            "tests/test_compiled_darwin_got.c",
+            "tests/test_compiled_darwin_reloc.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T18:06:20Z"
+    },
+    {
+      "branch": "merged-pr-54",
+      "sha": "61b4062eb85b0605542b3b87f629d3859f60ee02",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/54",
+      "pr_number": 54,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 8,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "mach-o",
+          "source_files": 3,
+          "fixture_files": 4,
+          "additions": 737,
+          "deletions": 28,
+          "symbols_preview": [
+            "ios27_arm64_enter_main",
+            "ios27_run_executable_argv",
+            "ios27_run_executable_context"
+          ],
+          "example_paths": [
+            "include/ios27/macho.h",
+            "src/macho.c",
+            "src/runner.c",
+            "tests/fixtures/phase19a-process.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T18:03:44Z"
+    },
+    {
+      "branch": "merged-pr-53",
+      "sha": "6c22f521c3bb450c370e83b0da88e11d21348343",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/53",
+      "pr_number": 53,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 11,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "dyld-engine",
+          "source_files": 3,
+          "fixture_files": 7,
+          "additions": 697,
+          "deletions": 72,
+          "symbols_preview": [
+            "ios27_images_finalization_image"
+          ],
+          "example_paths": [
+            "include/ios27/images.h",
+            "src/chained.c",
+            "src/images.c",
+            "tests/fixtures/phase19b-base.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T18:08:09Z"
+    },
+    {
+      "branch": "merged-pr-50",
+      "sha": "e624dfa6a9dbd12c775a122fb403c5de5dd5e544",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/50",
+      "pr_number": 50,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 10,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "dyld-engine",
+          "source_files": 3,
+          "fixture_files": 6,
+          "additions": 520,
+          "deletions": 27,
+          "symbols_preview": [
+            "ios27_images_initialization_image",
+            "ios27_images_load",
+            "ios27_images_load_with_paths"
+          ],
+          "example_paths": [
+            "include/ios27/images.h",
+            "src/chained.c",
+            "src/images.c",
+            "tests/test_images.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T17:43:13Z"
+    },
+    {
+      "branch": "merged-pr-49",
+      "sha": "5acf526c319c89d42cbb7166f92f789a76baab90",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/49",
+      "pr_number": 49,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 11,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "mach-ipc",
+          "source_files": 7,
+          "fixture_files": 3,
+          "additions": 954,
+          "deletions": 43,
+          "symbols_preview": [
+            "ios27_mach_v2_receive",
+            "ios27_mach_v2_receive_guest_ool",
+            "ios27_mach_v2_receive_set",
+            "ios27_mach_v2_receive_trailer",
+            "ios27_mach_v2_send",
+            "ios27_mach_v2_send_guest_ool",
+            "ios27_mach_v2_set_add",
+            "ios27_mach_v2_set_allocate",
+            "ios27_mach_v2_set_destroy",
+            "ios27_mach_v2_set_remove",
+            "ios27_mach_v2_validate_external"
+          ],
+          "example_paths": [
+            "include/ios27/darwin_mach_abi.h",
+            "include/ios27/mach_guest.h",
+            "include/ios27/mach_ipc.h",
+            "include/ios27/mach_v2.h"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T17:45:40Z"
+    },
+    {
+      "branch": "merged-pr-48",
+      "sha": "d5ce7b309fd16e88b8e5fe01869020b4330fd2dc",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/48",
+      "pr_number": 48,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 8,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "mach-o",
+          "source_files": 3,
+          "fixture_files": 4,
+          "additions": 529,
+          "deletions": 13,
+          "symbols_preview": [
+            "ios27_arm64_enter_main",
+            "ios27_run_executable_argv",
+            "ios27_run_freestanding"
+          ],
+          "example_paths": [
+            "include/ios27/macho.h",
+            "src/macho.c",
+            "src/runner.c",
+            "tests/test_compiled_darwin_executable.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T17:40:35Z"
+    },
+    {
+      "branch": "merged-pr-43",
+      "sha": "b8939c6177521f75ee9bced6cee2dc466faa7b84",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/43",
+      "pr_number": 43,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 5,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "mach-o",
+          "source_files": 2,
+          "fixture_files": 2,
+          "additions": 115,
+          "deletions": 2,
+          "symbols_preview": [],
+          "example_paths": [
+            "src/darwin_object.c",
+            "src/macho.c",
+            "tests/test_compiled_darwin_executable.c",
+            "tests/test_macho.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T17:07:51Z"
+    },
+    {
+      "branch": "merged-pr-42",
+      "sha": "1a6bee694f394e6af79c03736195857dbe062000",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/42",
+      "pr_number": 42,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 10,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "dyld-engine",
+          "source_files": 3,
+          "fixture_files": 6,
+          "additions": 494,
+          "deletions": 34,
+          "symbols_preview": [],
+          "example_paths": [
+            "include/ios27/chained.h",
+            "src/chained.c",
+            "src/images.c",
+            "tests/test_chained.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T16:53:49Z"
+    },
+    {
+      "branch": "merged-pr-41",
+      "sha": "05ca6368b5e01307bf98320e7df95f35cbbd3790",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/41",
+      "pr_number": 41,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 10,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "bsd-calls",
+          "source_files": 1,
+          "fixture_files": 1,
+          "additions": 13,
+          "deletions": 1,
+          "symbols_preview": [],
+          "example_paths": [
+            "src/darwin_probe.c",
+            "tests/test_darwin_probe.c"
+          ]
+        },
+        {
+          "group_id": "mach-ipc",
+          "source_files": 4,
+          "fixture_files": 3,
+          "additions": 515,
+          "deletions": 76,
+          "symbols_preview": [
+            "ios27_mach_v2_poll_dead_name",
+            "ios27_mach_v2_watch_dead_name"
+          ],
+          "example_paths": [
+            "include/ios27/darwin_mach_abi.h",
+            "include/ios27/mach_v2.h",
+            "src/darwin_mach_abi.c",
+            "src/mach_v2.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T16:50:27Z"
+    },
+    {
+      "branch": "merged-pr-40",
+      "sha": "75c0722dfe9e9192bdfb9287159cc5da057942cf",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/40",
+      "pr_number": 40,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 9,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "mach-o",
+          "source_files": 3,
+          "fixture_files": 5,
+          "additions": 778,
+          "deletions": 17,
+          "symbols_preview": [],
+          "example_paths": [
+            "src/darwin_object.c",
+            "src/macho.c",
+            "src/runner.c",
+            "tests/test_compiled_darwin_executable.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T16:55:05Z"
+    },
+    {
+      "branch": "merged-pr-39",
+      "sha": "e81a78fcd024b7705b56638fa1ab347a4bd0aad9",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/39",
+      "pr_number": 39,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 6,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "dyld-engine",
+          "source_files": 3,
+          "fixture_files": 2,
+          "additions": 144,
+          "deletions": 23,
+          "symbols_preview": [],
+          "example_paths": [
+            "include/ios27/chained.h",
+            "src/chained.c",
+            "src/images.c",
+            "tests/test_chained.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T16:27:33Z"
+    },
+    {
+      "branch": "merged-pr-38",
+      "sha": "c398ffebb52f16aa6d3ec0ab5379964bcd1764f9",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/38",
+      "pr_number": 38,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 3,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "mach-o",
+          "source_files": 1,
+          "fixture_files": 1,
+          "additions": 284,
+          "deletions": 4,
+          "symbols_preview": [],
+          "example_paths": [
+            "src/macho.c",
+            "tests/test_macho.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T16:26:28Z"
+    },
+    {
+      "branch": "merged-pr-37",
+      "sha": "e3bdd06fa2010b007898805700f56a879732acbb",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/37",
+      "pr_number": 37,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 8,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "mach-ipc",
+          "source_files": 4,
+          "fixture_files": 3,
+          "additions": 262,
+          "deletions": 9,
+          "symbols_preview": [],
+          "example_paths": [
+            "include/ios27/mach_v2.h",
+            "src/darwin_mach_abi.c",
+            "src/mach_guest.c",
+            "src/mach_v2.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T16:28:41Z"
+    },
+    {
+      "branch": "merged-pr-32",
+      "sha": "c88f436ae61d79b17a8ff5153b2d68f13535b4da",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/32",
+      "pr_number": 32,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 6,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "dyld-engine",
+          "source_files": 1,
+          "fixture_files": 1,
+          "additions": 17,
+          "deletions": 3,
+          "symbols_preview": [],
+          "example_paths": [
+            "src/images.c",
+            "tests/test_images.c"
+          ]
+        },
+        {
+          "group_id": "mach-o",
+          "source_files": 2,
+          "fixture_files": 1,
+          "additions": 78,
+          "deletions": 12,
+          "symbols_preview": [],
+          "example_paths": [
+            "include/ios27/macho.h",
+            "src/macho.c",
+            "tests/test_macho.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-28T00:35:12Z"
+    },
+    {
+      "branch": "merged-pr-13",
+      "sha": "ba7c21a5dd8b40e19c28bf9c34893b996fd4a3d9",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/13",
+      "pr_number": 13,
+      "ci": "merged_not_compat_verified",
+      "status": "merged source; compatibility review pending",
+      "files_checked": 3,
+      "possibly_truncated": false,
+      "groups": [
+        {
+          "group_id": "mach-ipc",
+          "source_files": 1,
+          "fixture_files": 1,
+          "additions": 74,
+          "deletions": 1,
+          "symbols_preview": [],
+          "example_paths": [
+            "src/mach_ipc.c",
+            "tests/test_mach_ipc.c"
+          ]
+        }
+      ],
+      "merged_at": "2026-10-26T17:48:36Z"
     }
   ],
   "merged_groups": {
-    "libsystem-host-model": [
+    "bsd-calls": [
       {
-        "pr_number": 91,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/91",
-        "source_files": 2,
-        "fixture_files": 2,
+        "pr_number": 41,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/41",
+        "source_files": 1,
+        "fixture_files": 1,
         "status": "merged source, not necessarily compatible"
       }
     ],
-    "libsystem-pthread": [
+    "dyld-engine": [
       {
-        "pr_number": 81,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/81",
+        "pr_number": 53,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/53",
+        "source_files": 3,
+        "fixture_files": 7,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 50,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/50",
+        "source_files": 3,
+        "fixture_files": 6,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 42,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/42",
+        "source_files": 3,
+        "fixture_files": 6,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 39,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/39",
+        "source_files": 3,
+        "fixture_files": 2,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 32,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/32",
+        "source_files": 1,
+        "fixture_files": 1,
+        "status": "merged source, not necessarily compatible"
+      }
+    ],
+    "libsystem-host-model": [
+      {
+        "pr_number": 62,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/62",
         "source_files": 2,
         "fixture_files": 3,
         "status": "merged source, not necessarily compatible"
       },
       {
-        "pr_number": 79,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/79",
+        "pr_number": 57,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/57",
         "source_files": 2,
-        "fixture_files": 7,
+        "fixture_files": 0,
         "status": "merged source, not necessarily compatible"
-      },
+      }
+    ],
+    "libsystem-pthread": [
       {
         "pr_number": 75,
         "url": "https://github.com/kallmek3nny/ios-27/pull/75",
         "source_files": 2,
         "fixture_files": 7,
-        "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 74,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/74",
-        "source_files": 2,
-        "fixture_files": 6,
         "status": "merged source, not necessarily compatible"
       },
       {
@@ -1443,33 +1137,119 @@
         "status": "merged source, not necessarily compatible"
       },
       {
-        "pr_number": 72,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/72",
+        "pr_number": 64,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/64",
         "source_files": 2,
         "fixture_files": 4,
         "status": "merged source, not necessarily compatible"
       },
       {
-        "pr_number": 71,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/71",
+        "pr_number": 81,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/81",
         "source_files": 2,
         "fixture_files": 3,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 74,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/74",
+        "source_files": 2,
+        "fixture_files": 6,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 72,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/72",
+        "source_files": 2,
+        "fixture_files": 4,
+        "status": "merged source, not necessarily compatible"
+      }
+    ],
+    "mach-ipc": [
+      {
+        "pr_number": 56,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/56",
+        "source_files": 4,
+        "fixture_files": 2,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 49,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/49",
+        "source_files": 7,
+        "fixture_files": 3,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 41,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/41",
+        "source_files": 4,
+        "fixture_files": 3,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 37,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/37",
+        "source_files": 4,
+        "fixture_files": 3,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 13,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/13",
+        "source_files": 1,
+        "fixture_files": 1,
         "status": "merged source, not necessarily compatible"
       }
     ],
     "mach-o": [
       {
-        "pr_number": 115,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/115",
-        "source_files": 1,
-        "fixture_files": 0,
+        "pr_number": 55,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/55",
+        "source_files": 2,
+        "fixture_files": 2,
         "status": "merged source, not necessarily compatible"
       },
       {
-        "pr_number": 114,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/114",
+        "pr_number": 54,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/54",
+        "source_files": 3,
+        "fixture_files": 4,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 48,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/48",
+        "source_files": 3,
+        "fixture_files": 4,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 43,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/43",
+        "source_files": 2,
+        "fixture_files": 2,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 40,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/40",
+        "source_files": 3,
+        "fixture_files": 5,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 38,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/38",
         "source_files": 1,
-        "fixture_files": 0,
+        "fixture_files": 1,
+        "status": "merged source, not necessarily compatible"
+      },
+      {
+        "pr_number": 32,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/32",
+        "source_files": 2,
+        "fixture_files": 1,
         "status": "merged source, not necessarily compatible"
       }
     ],
@@ -1480,94 +1260,29 @@
         "source_files": 4,
         "fixture_files": 4,
         "status": "merged source, not necessarily compatible"
-      }
-    ],
-    "unclassified": [
-      {
-        "pr_number": 125,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/125",
-        "source_files": 1,
-        "fixture_files": 1,
-        "status": "merged source, not necessarily compatible"
       },
       {
-        "pr_number": 124,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/124",
-        "source_files": 3,
-        "fixture_files": 1,
-        "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 123,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/123",
-        "source_files": 3,
-        "fixture_files": 1,
-        "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 122,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/122",
-        "source_files": 3,
-        "fixture_files": 1,
-        "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 121,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/121",
+        "pr_number": 67,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/67",
         "source_files": 2,
-        "fixture_files": 1,
+        "fixture_files": 4,
         "status": "merged source, not necessarily compatible"
       },
       {
-        "pr_number": 120,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/120",
-        "source_files": 1,
-        "fixture_files": 1,
-        "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 119,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/119",
-        "source_files": 1,
-        "fixture_files": 1,
-        "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 118,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/118",
-        "source_files": 1,
-        "fixture_files": 1,
-        "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 117,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/117",
+        "pr_number": 63,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/63",
         "source_files": 3,
-        "fixture_files": 1,
+        "fixture_files": 4,
         "status": "merged source, not necessarily compatible"
       },
       {
-        "pr_number": 116,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/116",
-        "source_files": 1,
-        "fixture_files": 1,
-        "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 115,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/115",
-        "source_files": 4,
-        "fixture_files": 2,
-        "status": "merged source, not necessarily compatible"
-      },
-      {
-        "pr_number": 114,
-        "url": "https://github.com/kallmek3nny/ios-27/pull/114",
-        "source_files": 4,
-        "fixture_files": 2,
+        "pr_number": 57,
+        "url": "https://github.com/kallmek3nny/ios-27/pull/57",
+        "source_files": 6,
+        "fixture_files": 3,
         "status": "merged source, not necessarily compatible"
       }
     ]
   },
-  "observed_at": "2026-12-17T13:10:38Z"
+  "observed_at": "2026-12-17T13:14:27Z"
 }

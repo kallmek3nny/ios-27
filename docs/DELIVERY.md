@@ -4,13 +4,13 @@
 
 **Meaning:** percentage of 20 explicitly scoped engineering workstreams with source-bearing PRs **merged into main**. This is not a measurement of iOS, Apple ABI, or real-device compatibility. A merged PR is not guaranteed to implement its entire original requirement.
 
-**55.0% delivered** · 11/20 merged · 9 open source-code PRs · 0 without a tracked PR
+**55.0% delivered** · 11/20 merged · 0 open source-code PRs · 9 without a tracked PR
 
 | phase | merged | active | delivered |
 | --- | ---: | ---: | ---: |
 | 20 Objective-C / libSystem prototypes | 5/5 | 0 | 100.0% |
-| 21 Darwin pthread and synchronization | 5/10 | 5 | 50.0% |
-| 22 Guest VM, BSD, dyld, ObjC, Mach IPC | 1/5 | 4 | 20.0% |
+| 21 Darwin pthread and synchronization | 5/10 | 0 | 50.0% |
+| 22 Guest VM, BSD, dyld, ObjC, Mach IPC | 1/5 | 0 | 20.0% |
 
 ## Evidence by workstream
 
@@ -21,21 +21,21 @@
 | 20c | merged | [#67](https://github.com/kallmek3nny/ios-27/pull/67) |
 | 20d | merged | [#64](https://github.com/kallmek3nny/ios-27/pull/64) |
 | 20e | merged | [#62](https://github.com/kallmek3nny/ios-27/pull/62) |
-| 21a | active | [#69](https://github.com/kallmek3nny/ios-27/pull/69) |
+| 21a | not_merged | — |
 | 21b | merged | [#71](https://github.com/kallmek3nny/ios-27/pull/71) |
 | 21c | merged | [#70](https://github.com/kallmek3nny/ios-27/pull/70) |
-| 21d | active | [#73](https://github.com/kallmek3nny/ios-27/pull/73) |
+| 21d | not_merged | — |
 | 21e | merged | [#75](https://github.com/kallmek3nny/ios-27/pull/75) |
-| 21f | active | [#78](https://github.com/kallmek3nny/ios-27/pull/78) |
+| 21f | not_merged | — |
 | 21g | merged | [#81](https://github.com/kallmek3nny/ios-27/pull/81) |
 | 21h | merged | [#79](https://github.com/kallmek3nny/ios-27/pull/79) |
-| 21i | active | [#80](https://github.com/kallmek3nny/ios-27/pull/80) |
-| 21j | active | [#77](https://github.com/kallmek3nny/ios-27/pull/77) |
-| 22a | active | [#85](https://github.com/kallmek3nny/ios-27/pull/85) |
-| 22b | active | [#86](https://github.com/kallmek3nny/ios-27/pull/86) |
-| 22c | active | [#83](https://github.com/kallmek3nny/ios-27/pull/83) |
+| 21i | not_merged | — |
+| 21j | not_merged | — |
+| 22a | not_merged | — |
+| 22b | not_merged | — |
+| 22c | not_merged | — |
 | 22d | merged | [#84](https://github.com/kallmek3nny/ios-27/pull/84) |
-| 22e | active | [#87](https://github.com/kallmek3nny/ios-27/pull/87) |
+| 22e | not_merged | — |
 
 **Source:** [machine-readable phase ledger](phase-delivery.json), [GitHub source-diff scan](branch-activity.json) and [merged PR provenance](repo-status.json).
 

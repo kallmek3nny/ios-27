@@ -50,7 +50,7 @@ these percentages count tracked components touched by an active source PR or a r
 | layer | components with source changes | tracked components | recently touched |
 | --- | ---: | ---: | ---: |
 | system libraries / api targets | 3 | 13 | 23.1% |
-| darwin runtime / native compatibility | 5 | 6 | 83.3% |
+| darwin runtime / native compatibility | 4 | 6 | 66.7% |
 | apple ui / android integration | 0 | 8 | 0.0% |
 
 ## merged main and incoming work
@@ -60,39 +60,30 @@ confirmed evidence is drawn only from merged main. the [live provenance snapshot
 main source: `2674b2b42c0b`
 
 - [PR #126](https://github.com/kallmek3nny/ios-27/pull/126) · incoming, not counted
-- [PR #94](https://github.com/kallmek3nny/ios-27/pull/94) · incoming, not counted
-- [PR #95](https://github.com/kallmek3nny/ios-27/pull/95) · incoming, not counted
-- [PR #93](https://github.com/kallmek3nny/ios-27/pull/93) · incoming, not counted
-- [PR #92](https://github.com/kallmek3nny/ios-27/pull/92) · incoming, not counted
-- [PR #87](https://github.com/kallmek3nny/ios-27/pull/87) · incoming, not counted
-- [PR #83](https://github.com/kallmek3nny/ios-27/pull/83) · incoming, not counted
-- [PR #85](https://github.com/kallmek3nny/ios-27/pull/85) · incoming, not counted
 
 ## parsed branch diffs (provisional, not merged)
 
 the purple dashed outlines identify components with new source or test changes on tracked agent branches. they do not increase verified compatibility percentages.
 
-[Live branch diff inventory and CI evidence](BRANCHES.md) · 15 active candidate(s) with recognized code changes.
+[Live branch diff inventory and CI evidence](BRANCHES.md) · 1 active candidate(s) with recognized code changes.
 
-- **libsystem_pthread**: 6 unmerged candidate branch(es), not counted
-- **mach-o parser and native loader**: 2 unmerged candidate branch(es), not counted
-- **dyld / image graph**: 3 unmerged candidate branch(es), not counted
-- **mach ipc model**: 1 unmerged candidate branch(es), not counted
-- **bsd syscall boundary**: 2 unmerged candidate branch(es), not counted
-- **guest security / isolation**: 1 unmerged candidate branch(es), not counted
-- **ObjC host prototype (not Apple libobjc)**: 1 unmerged candidate branch(es), not counted
+- **mach-o parser and native loader**: 1 unmerged candidate branch(es), not counted
+- **dyld / image graph**: 1 unmerged candidate branch(es), not counted
 - **libSystem guest model (not dylib)**: 1 unmerged candidate branch(es), not counted
 
 ## recently merged source changes awaiting audit
 
 blue outlines mark merged source code that is not yet credited by a specific evidence-reviewed compatibility target. this can include passing CI; CI is not an Apple ABI conformance test.
 
-latest scanned merged PRs: **21** · [source diffs](BRANCHES.md).
+latest scanned merged PRs: **27** · [source diffs](BRANCHES.md).
 
-- **libsystem_pthread**: 7 recently merged code PR(s), compatibility review pending
-- **mach-o parser and native loader**: 2 recently merged code PR(s), compatibility review pending
-- **ObjC host prototype (not Apple libobjc)**: 1 recently merged code PR(s), compatibility review pending
-- **libSystem guest model (not dylib)**: 1 recently merged code PR(s), compatibility review pending
+- **libsystem_pthread**: 6 recently merged code PR(s), compatibility review pending
+- **mach-o parser and native loader**: 7 recently merged code PR(s), compatibility review pending
+- **dyld / image graph**: 5 recently merged code PR(s), compatibility review pending
+- **mach ipc model**: 5 recently merged code PR(s), compatibility review pending
+- **bsd syscall boundary**: 1 recently merged code PR(s), compatibility review pending
+- **ObjC host prototype (not Apple libobjc)**: 4 recently merged code PR(s), compatibility review pending
+- **libSystem guest model (not dylib)**: 2 recently merged code PR(s), compatibility review pending
 
 ## realistic ceilings for every tracked area
 

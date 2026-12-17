@@ -11,294 +11,21 @@
     {
       "number": 126,
       "branch": "codex/cpu-limit-expiry",
-      "sha": "12876c0cefc905b1015154c0a5b433a84e8d629c",
+      "sha": "f2e6d284f61ac4be4dd3a6ebe168bedbf1e15d9b",
       "title": "feat(runtime): native iOS 27 on Android (Darling, Metal GPU, Mercury wallpaper, networking, WebKit & 60 FPS host)",
       "url": "https://github.com/kallmek3nny/ios-27/pull/126",
-      "updated_at": "2026-12-17T13:09:48Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 94,
-      "branch": "phase23c-objc-native-bridge",
-      "sha": "f6c0ee963e3978ddf47bb071056ab59067cc04ff",
-      "title": "phase23c: bounded compiler-validated objc image bridge and concurrent tests",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/94",
-      "updated_at": "2026-10-29T21:29:51Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 95,
-      "branch": "phase23d-syscall-mach-bridge-20261029",
-      "sha": "72e3f24e5f81309426b6f21c47ab8dd6a1cf5d48",
-      "title": "phase 23d: bounded syscall-to-Mach services and guest descriptor bridge",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/95",
-      "updated_at": "2026-10-29T21:26:02Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 93,
-      "branch": "phase23e/native-app-integration-harness",
-      "sha": "77cb73c4836cd336218143d689d1d27ed5c9b8a9",
-      "title": "phase 23e: standalone compiler-linked darwin app integration harness",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/93",
-      "updated_at": "2026-10-29T21:24:14Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 92,
-      "branch": "phase23a-incremental-dyld-namespaces",
-      "sha": "280b1daed6f8724213e1e036eae17601b372cd85",
-      "title": "phase23a: transactional incremental macho loading and symbol namespaces",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/92",
-      "updated_at": "2026-10-29T21:23:07Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 87,
-      "branch": "phase22e-mach-ipc-mig",
-      "sha": "ad180562e914dcd2c74875dfb0933f4fb9ca6ab9",
-      "title": "phase 22e: isolated bounded Mach IPC, MIG-style services, and native stress",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/87",
-      "updated_at": "2026-10-29T00:24:58Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 83,
-      "branch": "agent/phase22c-transactional-dyld-graph",
-      "sha": "1a277ef5e8293a193339be238dc917f805771342",
-      "title": "phase22c: transactional mach-o image graph, symbol ordinals, leases and stress tests",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/83",
-      "updated_at": "2026-10-29T00:24:37Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 85,
-      "branch": "phase22a-guest-address-spaces",
-      "sha": "7e29a48f2fd65611aa586af647bd15cd030ee370",
-      "title": "phase 22a: bounded guest address spaces, guarded mappings and lifecycle tests",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/85",
-      "updated_at": "2026-10-29T00:23:35Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 86,
-      "branch": "phase22b-darwin-bsd-capability-20261028",
-      "sha": "e909e8faed23689941bd13caebc97e7b3e5d6c69",
-      "title": "phase 22b: bounded BSD syscall adapter and capability fd stress",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/86",
-      "updated_at": "2026-10-29T00:21:40Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 77,
-      "branch": "phase21j-deterministic-sync-diagnostics",
-      "sha": "9e15234388e206983bdf73dd57a3628f2d6ae037",
-      "title": "phase 21j: deterministic synchronization fault injection and integration stress",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/77",
-      "updated_at": "2026-10-28T22:06:15Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 78,
-      "branch": "phase21f-fifo-mutex-20261028",
-      "sha": "6acea7b2995ce6255f7e710734644940e9b225c1",
-      "title": "phase 21f: fifo mutex handoff, deadlock graph and stress validation",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/78",
-      "updated_at": "2026-10-28T22:04:37Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 80,
-      "branch": "agent/phase21i-darwin-pthread-abi",
-      "sha": "b552d849941698465ae2030cb0e5bb0895edf449",
-      "title": "phase 21i: bounded ARM64 Darwin pthread guest ABI dispatch and Mach-O relocation checks",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/80",
-      "updated_at": "2026-10-28T21:47:23Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 73,
-      "branch": "feat/phase21d-fair-rwlock-once",
-      "sha": "9ef58a1bf4cc0eeef65853f66325720176b5a36b",
-      "title": "phase 21d: fair reader-writer lock and safe once initialization",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/73",
-      "updated_at": "2026-10-28T20:38:04Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 69,
-      "branch": "phase21a/darwin-pthread-abi-bridge",
-      "sha": "9da58aba0436a2a4427f8e73d4b09803a9134025",
-      "title": "phase21a: bounded Darwin pthread LP64 ABI bridge and cross-arch tests",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/69",
-      "updated_at": "2026-10-28T20:27:18Z",
-      "status": "unmerged: not counted"
-    },
-    {
-      "number": 76,
-      "branch": "phase21e-exit-cancellation-20261028",
-      "sha": "298e5e8bcf283d9f6babba798f1f3ae0fb89505e",
-      "title": "phase21e: retire cancellation at exit start, fuzz lifecycle and test host failures",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/76",
-      "updated_at": "2026-10-28T20:18:54Z",
+      "updated_at": "2026-12-17T13:12:58Z",
       "status": "unmerged: not counted"
     }
   ],
   "ahead_branches": [],
   "recent_merged_pull_requests": [
     {
-      "number": 125,
-      "title": "feat(process): clamp and verify a bounded RLIMIT_CPU in the fork runner",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/125",
-      "head_sha": "da57cfcac118d45c61f894ed0a589c36adfcc434",
-      "merged_at": "2026-11-01T21:07:54Z"
-    },
-    {
-      "number": 124,
-      "title": "feat(loader): clamp and verify a bounded RLIMIT_CPU across exec",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/124",
-      "head_sha": "30e571995864348ca28617dde9e9dbe329699573",
-      "merged_at": "2026-11-01T20:43:20Z"
-    },
-    {
-      "number": 123,
-      "title": "fix(loader): reset inherited real-time scheduling before exec",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/123",
-      "head_sha": "2148d9e7aff8dbc20196ea3c52b2a0c1b6991388",
-      "merged_at": "2026-11-01T20:08:28Z"
-    },
-    {
-      "number": 122,
-      "title": "feat(loader): clamp and verify a bounded RLIMIT_STACK across exec",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/122",
-      "head_sha": "ab35502dce263217d2643e4f226e8d19d46806a1",
-      "merged_at": "2026-11-01T19:26:52Z"
-    },
-    {
-      "number": 121,
-      "title": "feat(loader): reset and verify a plain PER_LINUX persona across exec",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/121",
-      "head_sha": "035e4529981bf8bf662c28904db293f09982d283",
-      "merged_at": "2026-11-01T18:35:26Z"
-    },
-    {
-      "number": 120,
-      "title": "feat(loader): require the parent-death SIGKILL before reading the payload",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/120",
-      "head_sha": "0291d9ffb05633b07d6f1f58f4b1b946f9b19398",
-      "merged_at": "2026-11-01T17:58:30Z"
-    },
-    {
-      "number": 119,
-      "title": "feat(loader): drop capabilities before reading the payload",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/119",
-      "head_sha": "1311b5d69d060594d6beacc07fb7f70bfa8bcf45",
-      "merged_at": "2026-11-01T17:33:13Z"
-    },
-    {
-      "number": 118,
-      "title": "feat(loader): clear the dumpable attribute before reading the payload",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/118",
-      "head_sha": "610dd7b996d39e32edc30a77309ca0d94d3da0c2",
-      "merged_at": "2026-11-01T17:00:58Z"
-    },
-    {
-      "number": 117,
-      "title": "feat(loader): install a stage-one seccomp allowlist before re-parsing",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/117",
-      "head_sha": "4c49f603354ae27421701b63d43599dff86a8726",
-      "merged_at": "2026-11-01T16:03:20Z"
-    },
-    {
-      "number": 116,
-      "title": "feat(loader): enter a deny-all Landlock domain before reading the payload",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/116",
-      "head_sha": "676d6611af6e31df449cfa03478c68f589459335",
-      "merged_at": "2026-11-01T14:31:29Z"
-    },
-    {
-      "number": 89,
-      "title": "fix: support external build directories for Darwin startup tests",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/89",
-      "head_sha": "d1bcbccd3c32aaf980b6296a727d4f3cefcff88e",
-      "merged_at": "2026-10-31T21:59:21Z"
-    },
-    {
-      "number": 115,
-      "title": "feat: run trusted Mach-O fixtures through an exec guest loader",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/115",
-      "head_sha": "ec63735adc7b87c5755738b2ed0fb9e18e61eac3",
-      "merged_at": "2026-10-31T21:43:46Z"
-    },
-    {
-      "number": 114,
-      "title": "feat: contain trusted native Mach-O execution in a supervised child",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/114",
-      "head_sha": "92aa94e7a48d28f96ac857402d6da365417882e9",
-      "merged_at": "2026-10-31T19:28:16Z"
-    },
-    {
-      "number": 113,
-      "title": "fix: update progress dashboard with phase26 source activity percentages",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/113",
-      "head_sha": "92ad12b5bc0c35652d13795abbaad5a3f7b1f1cf",
-      "merged_at": "2026-10-30T16:44:15Z"
-    },
-    {
-      "number": 107,
-      "title": "fix: count phases 23–25 in live engineering progress without inflating API coverage",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/107",
-      "head_sha": "dbc9702324f40bf4262b5dfed7688287c4c9548a",
-      "merged_at": "2026-10-30T11:26:06Z"
-    },
-    {
-      "number": 91,
-      "title": "fix: actually advance scoped progress percentages for tested phases 19a, 20 and 21",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/91",
-      "head_sha": "fc6267fc4c1017f5184251f81e8f62aabb1b164d",
-      "merged_at": "2026-10-29T10:41:02Z"
-    },
-    {
-      "number": 90,
-      "title": "feat: make agent phase delivery percentages automatically update from merged PRs",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/90",
-      "head_sha": "34ea791f6d484a0e4dd53e61c24c8b9cf7d998a7",
-      "merged_at": "2026-10-29T10:40:55Z"
-    },
-    {
-      "number": 88,
-      "title": "fix: track all phase21/22 agent pushes and classify subsystem diffs",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/88",
-      "head_sha": "214c3ec92fd658a0d0801963d82c0cd06b661028",
-      "merged_at": "2026-10-29T00:48:45Z"
-    },
-    {
       "number": 84,
       "title": "phase 22d: concurrent Objective-C substrate, typed dispatch and compiled ObjC2 validation",
       "url": "https://github.com/kallmek3nny/ios-27/pull/84",
       "head_sha": "94c1c84782b47959b05024d3253082ce9a212d9b",
       "merged_at": "2026-10-29T00:22:29Z"
-    },
-    {
-      "number": 82,
-      "title": "fix: revive broken progress refresh and show real merged agent development prominently",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/82",
-      "head_sha": "a144b1a733e6775d846fa9187982d21206ccfd92",
-      "merged_at": "2026-10-28T23:24:24Z"
-    },
-    {
-      "number": 81,
-      "title": "phase21g: atomic Darwin-style condition waits and FIFO wakeup semantics",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/81",
-      "head_sha": "6a95c1a393c3c5e50a0bdca477880b35da436656",
-      "merged_at": "2026-10-28T21:16:51Z"
-    },
-    {
-      "number": 79,
-      "title": "phase21h: cancellation-safe synchronization-object lifetime registry",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/79",
-      "head_sha": "302a34581d62fb43da479c100150c0e3cb27fe6e",
-      "merged_at": "2026-10-28T21:15:49Z"
     },
     {
       "number": 75,
@@ -308,18 +35,46 @@
       "merged_at": "2026-10-28T20:14:11Z"
     },
     {
-      "number": 74,
-      "title": "phase21e follow-up: runtime identity and deterministic cleanup lifetimes",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/74",
-      "head_sha": "b12037d69592a5561d7b9828f068d3a36c007e35",
-      "merged_at": "2026-10-28T20:05:34Z"
-    },
-    {
       "number": 70,
       "title": "phase 21c: bounded native pthread synchronization and stress coverage",
       "url": "https://github.com/kallmek3nny/ios-27/pull/70",
       "head_sha": "51d84a022f677e53100ca2d0ab5ed050dfa9c80e",
       "merged_at": "2026-10-28T19:59:38Z"
+    },
+    {
+      "number": 67,
+      "title": "phase20c: bounded native ObjC ownership, weak refs, and nested autorelease pools",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/67",
+      "head_sha": "ab794912355e89f02ddd82c6c58658b432fc1f9e",
+      "merged_at": "2026-10-28T19:24:38Z"
+    },
+    {
+      "number": 64,
+      "title": "phase 20d: bounded native threading bridge with synchronization, TLS and ARM64 compiler fixtures",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/64",
+      "head_sha": "3252d111e12d96f0fea5b484c61e379abd4e279a",
+      "merged_at": "2026-10-28T19:20:45Z"
+    },
+    {
+      "number": 62,
+      "title": "phase 20e: bounded Darwin libSystem userspace services and compiled ARM64 fixtures",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/62",
+      "head_sha": "5b41efa301ccb07a605403fd1c4e95dfbae71a9e",
+      "merged_at": "2026-10-28T19:22:22Z"
+    },
+    {
+      "number": 81,
+      "title": "phase21g: atomic Darwin-style condition waits and FIFO wakeup semantics",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/81",
+      "head_sha": "6a95c1a393c3c5e50a0bdca477880b35da436656",
+      "merged_at": "2026-10-28T21:16:51Z"
+    },
+    {
+      "number": 74,
+      "title": "phase21e follow-up: runtime identity and deterministic cleanup lifetimes",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/74",
+      "head_sha": "b12037d69592a5561d7b9828f068d3a36c007e35",
+      "merged_at": "2026-10-28T20:05:34Z"
     },
     {
       "number": 72,
@@ -329,25 +84,144 @@
       "merged_at": "2026-10-28T19:56:54Z"
     },
     {
-      "number": 71,
-      "title": "phase21b: reaper-backed Darwin-oriented pthread lifecycle foundation",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/71",
-      "head_sha": "f537b71ce1aba4cc1146abb46e353e1e4114e087",
-      "merged_at": "2026-10-28T19:54:07Z"
+      "number": 63,
+      "title": "phase 20b: native arm64 Objective-C message dispatch and compiler fixtures",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/63",
+      "head_sha": "809381d1f0e36e786f4b2482b919075e0a5dbd7f",
+      "merged_at": "2026-10-28T19:21:00Z"
     },
     {
-      "number": 68,
-      "title": "fix: keep merged phase20 agent progress visible in compatibility blocks",
-      "url": "https://github.com/kallmek3nny/ios-27/pull/68",
-      "head_sha": "e5db3003ede2457825deb04ff5d180e3a5346023",
-      "merged_at": "2026-10-28T19:33:53Z"
+      "number": 57,
+      "title": "phase 19e: bounded Objective-C metadata runtime and libSystem userspace foundations",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/57",
+      "head_sha": "a4441f26a78e264271fb8ad3b0ba62b69c11584d",
+      "merged_at": "2026-10-28T18:10:37Z"
+    },
+    {
+      "number": 56,
+      "title": "phase19c: bounded Mach thread identities, exception delivery and guest VM ABI",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/56",
+      "head_sha": "681fef8b390096eb7253c4029e491e59e0446389",
+      "merged_at": "2026-10-28T18:01:05Z"
+    },
+    {
+      "number": 55,
+      "title": "phase19d: transactional ARM64 Darwin relocations and native cross-object execution",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/55",
+      "head_sha": "5c30e2ac31cd3dc12440cd3ee6ae207ab68af985",
+      "merged_at": "2026-10-28T18:06:20Z"
+    },
+    {
+      "number": 54,
+      "title": "phase19a: native ARM64 Darwin startup context and real compiler workload",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/54",
+      "head_sha": "61b4062eb85b0605542b3b87f629d3859f60ee02",
+      "merged_at": "2026-10-28T18:03:44Z"
+    },
+    {
+      "number": 53,
+      "title": "phase 19b: native dyld symbol namespaces and dependency lifecycle",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/53",
+      "head_sha": "6c22f521c3bb450c370e83b0da88e11d21348343",
+      "merged_at": "2026-10-28T18:08:09Z"
+    },
+    {
+      "number": 50,
+      "title": "phase 18b: path-aware native dyld graphs, relocations and linked ARM64 fixtures",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/50",
+      "head_sha": "e624dfa6a9dbd12c775a122fb403c5de5dd5e544",
+      "merged_at": "2026-10-28T17:43:13Z"
+    },
+    {
+      "number": 49,
+      "title": "phase 18c: bounded mach ool, port sets, trailers and guest isolation",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/49",
+      "head_sha": "5acf526c319c89d42cbb7166f92f789a76baab90",
+      "merged_at": "2026-10-28T17:45:40Z"
+    },
+    {
+      "number": 48,
+      "title": "phase 18a: native darwin LC_MAIN guest stack and argv startup",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/48",
+      "head_sha": "d5ce7b309fd16e88b8e5fe01869020b4330fd2dc",
+      "merged_at": "2026-10-28T17:40:35Z"
+    },
+    {
+      "number": 43,
+      "title": "phase17a follow-up: fail-closed segment roles and inert dyld-info compatibility",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/43",
+      "head_sha": "b8939c6177521f75ee9bced6cee2dc466faa7b84",
+      "merged_at": "2026-10-28T17:07:51Z"
+    },
+    {
+      "number": 42,
+      "title": "phase17b: linked MH_DYLIB graph, format-2 fixups, reexports and weak binds",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/42",
+      "head_sha": "1a6bee694f394e6af79c03736195857dbe062000",
+      "merged_at": "2026-10-28T16:53:49Z"
+    },
+    {
+      "number": 41,
+      "title": "phase17c: atomic multi-descriptor Mach rights transfers and rollback tests",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/41",
+      "head_sha": "05ca6368b5e01307bf98320e7df95f35cbbd3790",
+      "merged_at": "2026-10-28T16:50:27Z"
+    },
+    {
+      "number": 40,
+      "title": "phase17a: native multi-segment mapping and section hardening",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/40",
+      "head_sha": "75c0722dfe9e9192bdfb9287159cc5da057942cf",
+      "merged_at": "2026-10-28T16:55:05Z"
+    },
+    {
+      "number": 39,
+      "title": "phase 16b: chained import addends, bounded rebases and cross-image data exports",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/39",
+      "head_sha": "e81a78fcd024b7705b56638fa1ab347a4bd0aad9",
+      "merged_at": "2026-10-28T16:27:33Z"
+    },
+    {
+      "number": 38,
+      "title": "phase16a: native execution of SDK-free linked ARM64 Mach-O fixture",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/38",
+      "head_sha": "c398ffebb52f16aa6d3ec0ab5379964bcd1764f9",
+      "merged_at": "2026-10-28T16:26:28Z"
+    },
+    {
+      "number": 37,
+      "title": "phase 16c: transactional Mach send-once reply forwarding",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/37",
+      "head_sha": "e3bdd06fa2010b007898805700f56a879732acbb",
+      "merged_at": "2026-10-28T16:28:41Z"
+    },
+    {
+      "number": 32,
+      "title": "phase15b: harden LC_MAIN offsets and fail-closed Mach-O metadata",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/32",
+      "head_sha": "c88f436ae61d79b17a8ff5153b2d68f13535b4da",
+      "merged_at": "2026-10-28T00:35:12Z"
+    },
+    {
+      "number": 14,
+      "title": "docs: phase 9 verified handoff and phase 10 per-task Mach roadmap",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/14",
+      "head_sha": "2e622975bf7726647d49b249a4ae92cd4d593f18",
+      "merged_at": "2026-10-26T17:51:18Z"
+    },
+    {
+      "number": 13,
+      "title": "phase 9 hardening: reserve in-flight send rights and verify queue rollback",
+      "url": "https://github.com/kallmek3nny/ios-27/pull/13",
+      "head_sha": "ba7c21a5dd8b40e19c28bf9c34893b996fd4a3d9",
+      "merged_at": "2026-10-26T17:48:36Z"
     }
   ],
   "scan_limits": {
     "branch_page": 100,
-    "branches_scanned": 57,
+    "branches_scanned": 1,
     "open_pr_page": 50,
     "merged_pr_page": 70
   },
-  "observed_at": "2026-12-17T13:10:34Z"
+  "observed_at": "2026-12-17T13:14:24Z"
 }
