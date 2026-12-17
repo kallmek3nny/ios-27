@@ -10,3 +10,5 @@ __pycache__/
 /android/local.properties
 /android/**/build/
 /android/**/.cxx/
+/build-qemu-arm64/
+*.bak-*

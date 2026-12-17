@@ -1,0 +1,35 @@
+diff --git a/libsyscall/wrappers/open_dprotected_np.c b/libsyscall/wrappers/open_dprotected_np.c
+--- a/libsyscall/wrappers/open_dprotected_np.c
++++ b/libsyscall/wrappers/open_dprotected_np.c
+@@ -24,6 +24,7 @@
+ #include <sys/types.h>
+ #include <stdarg.h>
+ #include <sys/fcntl.h>
++#include <sys/errno.h>
+ 
+ int __open_dprotected_np(const char* path, int flags, int class, int dpflags, int mode);
+ 
+@@ -40,3 +41,23 @@
+ 	}
+ 	return __open_dprotected_np(path, flags, class, dpflags, mode);
+ }
++
++/* The simulator imports this public libSystem entry point at load time.
++ * AUTH_OPEN_NOAUTHFD (-1) still requests filesystem authentication. The
++ * host filesystem cannot provide it, so never fall back to an ordinary open.
++ */
++int
++openat_authenticated_np(int fd, const char *path, int flags, int authfd)
++{
++	(void)fd;
++	(void)path;
++	if (flags & O_CREAT)
++		errno = EINVAL;
++	else if (authfd < -1)
++		errno = EBADF;
++	else if (flags & (O_ACCMODE | O_TRUNC))
++		errno = EINVAL;
++	else
++		errno = ENOTSUP;
++	return -1;
++}

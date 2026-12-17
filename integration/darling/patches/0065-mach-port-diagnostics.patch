@@ -1,0 +1,31 @@
+diff --git a/duct-tape/src/kqchan.c b/duct-tape/src/kqchan.c
+--- a/duct-tape/src/kqchan.c
++++ b/duct-tape/src/kqchan.c
+@@ -47,6 +47,8 @@
+ 		return NULL;
+ 	}
+ 
++	dtape_log_debug("Mach port watch name=%#x mqueue=%p flags=%#llx",
++		port, kqchan->knote.kn_mqueue, (unsigned long long)saved_filter_flags);
+ 	return kqchan;
+ };
+ 
+diff --git a/duct-tape/xnu/osfmk/ipc/mach_msg.c b/duct-tape/xnu/osfmk/ipc/mach_msg.c
+--- a/duct-tape/xnu/osfmk/ipc/mach_msg.c
++++ b/duct-tape/xnu/osfmk/ipc/mach_msg.c
+@@ -1,3 +1,4 @@
++#include <darlingserver/duct-tape/log.h>
+ /*
+  * Copyright (c) 2000-2007 Apple Inc. All rights reserved.
+  *
+@@ -334,6 +335,10 @@
+ 
+ 	if (mr != MACH_MSG_SUCCESS) {
+ 		if (mr == MACH_RCV_TOO_LARGE) {
++#ifdef __DARLING__
++		dtape_log_warning("receive too large: options=%#x capacity=%u needed=%u port=%#x",
++			option, rcv_size, self->ith_msize, self->ith_receiver_name);
++#endif
+ 			/*
+ 			 * If the receive operation occurs with MACH_RCV_LARGE set
+ 			 * then no message was extracted from the queue, and the size

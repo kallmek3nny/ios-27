@@ -1,0 +1,161 @@
+diff --git a/duct-tape/include/darlingserver/duct-tape/types.h b/duct-tape/include/darlingserver/duct-tape/types.h
+--- a/duct-tape/include/darlingserver/duct-tape/types.h
++++ b/duct-tape/include/darlingserver/duct-tape/types.h
+@@ -67,6 +67,7 @@
+ 	dtape_memory_flag_none = 0,
+ 	dtape_memory_flag_fixed = 1ULL << 0,
+ 	dtape_memory_flag_overwrite = 1ULL << 1,
++	dtape_memory_flag_private = 1ULL << 2,
+ } dtape_memory_flags_t;
+ 
+ #if DSERVER_EXTENDED_DEBUG
+diff --git a/duct-tape/src/memory.c b/duct-tape/src/memory.c
+--- a/duct-tape/src/memory.c
++++ b/duct-tape/src/memory.c
+@@ -981,10 +981,6 @@
+ 
+ 		entry = (vm_named_entry_t)ip_get_kobject(port);
+ 
+-		if (copy) {
+-			// mapping a private copy of an entry's object is not supported; refuse instead of sharing
+-			return KERN_INVALID_ARGUMENT;
+-		}
+ 
+ 		named_entry_lock(entry);
+ 		if (!entry->dtape_descriptor) {
+@@ -1021,11 +1017,45 @@
+ 	uint64_t offset_in_page = object_offset & page_mask;
+ 	uint64_t page_count = (offset_in_page + initial_size + page_mask) / page_size;
+ 	uint64_t page_offset = object_offset / page_size;
++	dtape_memory_flags_t base_memflags = dtape_memory_flag_none;
++
++	if (descriptor && copy) {
++		// Snapshot the requested range into a fresh private memfd so neither side
++		// sees subsequent writes by the other, and map it MAP_PRIVATE.
++		uint64_t copy_bytes = page_count * page_size;
++		uint64_t src_byte_offset = page_offset * page_size;
++		if (copy_bytes == 0 || src_byte_offset + copy_bytes < src_byte_offset ||
++		    src_byte_offset + copy_bytes > descriptor->size) {
++			dtape_map_shared_descriptor_release(descriptor);
++			return KERN_INVALID_ARGUMENT;
++		}
++		void* dst_map = NULL;
++		dtape_map_shared_descriptor_t* copy_desc = dtape_memory_entry_descriptor_create(copy_bytes, &dst_map);
++		if (!copy_desc) {
++			dtape_map_shared_descriptor_release(descriptor);
++			return KERN_RESOURCE_SHORTAGE;
++		}
++		void* src_map = mmap(NULL, copy_bytes, PROT_READ, MAP_SHARED, descriptor->memfd, (off_t)src_byte_offset);
++		if (src_map == MAP_FAILED) {
++			munmap(dst_map, copy_bytes);
++			dtape_map_shared_descriptor_release(copy_desc);
++			dtape_map_shared_descriptor_release(descriptor);
++			return KERN_FAILURE;
++		}
++		memcpy(dst_map, src_map, copy_bytes);
++		munmap(src_map, copy_bytes);
++		munmap(dst_map, copy_bytes);
++		dtape_map_shared_descriptor_release(descriptor);
++		descriptor = copy_desc;
++		page_offset = 0;
++		base_memflags |= dtape_memory_flag_private;
++	}
++
+ 	int prot = dtape_linux_protection(cur_protection);
+ 	uintptr_t mapped = 0;
+ 
+ 	if (!(flags & VM_FLAGS_ANYWHERE)) {
+-		dtape_memory_flags_t memflags = dtape_memory_flag_fixed;
++		dtape_memory_flags_t memflags = base_memflags | dtape_memory_flag_fixed;
+ 		if (flags & VM_FLAGS_OVERWRITE) {
+ 			memflags |= dtape_memory_flag_overwrite;
+ 		}
+@@ -1035,7 +1065,7 @@
+ 		}
+ 	} else if ((mask | page_mask) == page_mask) {
+ 		// *address is only a hint for where to start looking
+-		mapped = dtape_task_map_pages(target_map, descriptor, page_count, prot, *address & ~page_mask, page_offset, dtape_memory_flag_none);
++		mapped = dtape_task_map_pages(target_map, descriptor, page_count, prot, *address & ~page_mask, page_offset, base_memflags);
+ 		if (!mapped) {
+ 			kr = KERN_NO_SPACE;
+ 		}
+@@ -1052,7 +1082,7 @@
+ 			uintptr_t reserved_end = reserved + reserved_pages * page_size;
+ 			uintptr_t mapped_end = aligned + page_count * page_size;
+ 
+-			mapped = dtape_task_map_pages(target_map, descriptor, page_count, prot, aligned, page_offset, dtape_memory_flag_fixed | dtape_memory_flag_overwrite);
++			mapped = dtape_task_map_pages(target_map, descriptor, page_count, prot, aligned, page_offset, base_memflags | dtape_memory_flag_fixed | dtape_memory_flag_overwrite);
+ 			if (!mapped) {
+ 				kr = KERN_NO_SPACE;
+ 				dtape_hooks->task_free_pages(target_map->dtape_task->context, reserved, reserved_pages);
+diff --git a/internal-include/darlingserver/process.hpp b/internal-include/darlingserver/process.hpp
+--- a/internal-include/darlingserver/process.hpp
++++ b/internal-include/darlingserver/process.hpp
+@@ -297,7 +297,7 @@
+ 
+ 		uintptr_t allocatePages(size_t pageCount, int protection, uintptr_t addressHint, bool fixed, bool overwrite);
+ 		void freePages(uintptr_t address, size_t pageCount);
+-		uintptr_t mapFile(int fd, size_t pageCount, int protection, uintptr_t addressHint, size_t pageOffset, bool fixed, bool overwrite);
++		uintptr_t mapFile(int fd, size_t pageCount, int protection, uintptr_t addressHint, size_t pageOffset, bool fixed, bool overwrite, bool mapPrivate = false);
+ 		void changeProtection(uintptr_t address, size_t pageCount, int protection);
+ 		void syncMemory(uintptr_t address, size_t size, int sync_flags);
+ 
+diff --git a/internal-include/darlingserver/thread.hpp b/internal-include/darlingserver/thread.hpp
+--- a/internal-include/darlingserver/thread.hpp
++++ b/internal-include/darlingserver/thread.hpp
+@@ -246,7 +246,7 @@
+ 
+ 		uintptr_t allocatePages(size_t pageCount, int protection, uintptr_t addressHint, bool fixed, bool overwrite);
+ 		void freePages(uintptr_t address, size_t pageCount);
+-		uintptr_t mapFile(int fd, size_t pageCount, int protection, uintptr_t addressHint, size_t pageOffset, bool fixed, bool overwrite);
++		uintptr_t mapFile(int fd, size_t pageCount, int protection, uintptr_t addressHint, size_t pageOffset, bool fixed, bool overwrite, bool mapPrivate = false);
+ 		void changeProtection(uintptr_t address, size_t pageCount, int protection);
+ 		void syncMemory(uintptr_t address, size_t size, int sync_flags);
+ 
+diff --git a/src/process.cpp b/src/process.cpp
+--- a/src/process.cpp
++++ b/src/process.cpp
+@@ -951,14 +951,14 @@
+ 	return thread->freePages(address, pageCount);
+ };
+ 
+-uintptr_t DarlingServer::Process::mapFile(int fd, size_t pageCount, int protection, uintptr_t addressHint, size_t pageOffset, bool fixed, bool overwrite) {
++uintptr_t DarlingServer::Process::mapFile(int fd, size_t pageCount, int protection, uintptr_t addressHint, size_t pageOffset, bool fixed, bool overwrite, bool mapPrivate) {
+ 	auto thread = _pickS2CThread();
+ 
+ 	if (!thread) {
+ 		throw std::system_error(ESRCH, std::generic_category());
+ 	}
+ 
+-	return thread->mapFile(fd, pageCount, protection, addressHint, pageOffset, fixed, overwrite);
++	return thread->mapFile(fd, pageCount, protection, addressHint, pageOffset, fixed, overwrite, mapPrivate);
+ };
+ 
+ void DarlingServer::Process::changeProtection(uintptr_t address, size_t pageCount, int protection) {
+diff --git a/src/server.cpp b/src/server.cpp
+--- a/src/server.cpp
++++ b/src/server.cpp
+@@ -360,7 +360,7 @@
+ 
+ 	static uintptr_t dtape_hook_task_map_file(void* task_context, int fd, size_t page_count, int protection, uintptr_t address_hint, size_t page_offset, dtape_memory_flags_t flags) {
+ 		try {
+-			return static_cast<DarlingServer::Process*>(task_context)->mapFile(fd, page_count, protection, address_hint, page_offset, flags & dtape_memory_flag_fixed, flags & dtape_memory_flag_overwrite);
++			return static_cast<DarlingServer::Process*>(task_context)->mapFile(fd, page_count, protection, address_hint, page_offset, flags & dtape_memory_flag_fixed, flags & dtape_memory_flag_overwrite, flags & dtape_memory_flag_private);
+ 		} catch (std::system_error e) {
+ 			return 0;
+ 		}
+diff --git a/src/thread.cpp b/src/thread.cpp
+--- a/src/thread.cpp
++++ b/src/thread.cpp
+@@ -1452,9 +1452,9 @@
+ 	}
+ };
+ 
+-uintptr_t DarlingServer::Thread::mapFile(int fd, size_t pageCount, int protection, uintptr_t addressHint, size_t pageOffset, bool fixed, bool overwrite) {
++uintptr_t DarlingServer::Thread::mapFile(int fd, size_t pageCount, int protection, uintptr_t addressHint, size_t pageOffset, bool fixed, bool overwrite, bool mapPrivate) {
+ 	int err = 0;
+-	int flags = MAP_SHARED;
++	int flags = mapPrivate ? MAP_PRIVATE : MAP_SHARED;
+ 	if (fixed && overwrite) {
+ 		flags |= MAP_FIXED;
+ 	} else if (fixed) {

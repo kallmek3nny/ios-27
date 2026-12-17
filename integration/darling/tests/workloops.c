@@ -109,6 +109,38 @@ int main(void) {
     timer.flags = EV_DELETE;
     CHECK(change_loop(40, &timer, NULL) == 0 && change_loop(41, &timer, NULL) == 0);
 
+    // A dispatch2 one-shot stays installed in libkqueue, disabled until
+    // libdispatch atomically acknowledges the reply with DELETE | ENABLE.
+    struct kevent_qos_s reply = {.ident = 501, .udata = 0x12340, .filter = EVFILT_MACHPORT,
+        .flags = EV_ADD | EV_ENABLE | EV_ONESHOT | EV_DISPATCH2};
+    CHECK(change_loop(42, &reply, NULL) == 0);
+    ready_event = last_change;
+    ready_count = 2; // duplicate readiness must not deliver the same reply twice
+    unsigned first_reply = requests;
+    CHECK(start_manager(NULL) == NULL);
+    failed = 0; // fixture ends the poll loop with EIO
+    CHECK(requests == first_reply + 1 && pending->events[0].udata == reply.udata);
+    reply.flags = EV_DELETE | EV_DISPATCH2;
+    kernel_error = EINPROGRESS;
+    CHECK(change_loop(42, &reply, &error) == 1 && error.data == EINPROGRESS);
+    kernel_error = 0;
+    reply.flags |= EV_ENABLE;
+    CHECK(change_loop(42, &reply, NULL) == 0 && (last_change.flags & EV_DELETE));
+    finish(first_reply);
+    CHECK(requests == first_reply + 1 && !darling_kevent_workq_has_notes(42));
+
+    // A retained ID must survive reuse of other quiescent table entries.
+    struct wl_params params = {.version = sizeof(params), .id = 99,
+        .flags = WL_CTL_SCHED_PRI, .sched_pri = 64};
+    CHECK(sys_kqueue_workloop_ctl(WL_CTL_CREATE, 0, &params, sizeof(params)) == -EINVAL);
+    params.sched_pri = 31;
+    CHECK(sys_kqueue_workloop_ctl(WL_CTL_CREATE, 0, &params, sizeof(params) - 1) == -EINVAL);
+    CHECK(sys_kqueue_workloop_ctl(WL_CTL_CREATE, 0, NULL, sizeof(params)) == -EFAULT);
+    CHECK(sys_kqueue_workloop_ctl(WL_CTL_CREATE, 0, &params, sizeof(params)) == 0);
+    CHECK(sys_kqueue_workloop_ctl(WL_CTL_CREATE, 0, &params, sizeof(params)) == -EEXIST);
+    CHECK(sys_kevent_id(params.id, NULL, 0, NULL, 0, NULL, NULL,
+                        KEVENT_FLAG_WORKLOOP | KEVENT_FLAG_DYNAMIC_KQ_MUST_NOT_EXIST) == -EEXIST);
+
     // More IDs than table entries over time must reuse quiescent entries.
     request = (struct kevent_qos_s){.filter = EVFILT_WORKLOOP, .qos = 0x8ff, .fflags = NOTE_WL_THREAD_REQUEST};
     for (unsigned i = 0; i < WL_COUNT + 20; ++i) {
@@ -119,6 +151,13 @@ int main(void) {
         request.flags = EV_DELETE;
         CHECK(change_loop(1000 + i, &request, NULL) == 0);
     }
+
+    CHECK(sys_kevent_id(params.id, NULL, 0, NULL, 0, NULL, NULL,
+                        KEVENT_FLAG_WORKLOOP | KEVENT_FLAG_DYNAMIC_KQ_MUST_EXIST) == 0);
+    CHECK(sys_kqueue_workloop_ctl(WL_CTL_DESTROY, 0, &params, sizeof(params)) == 0);
+    CHECK(sys_kevent_id(params.id, NULL, 0, NULL, 0, NULL, NULL,
+                        KEVENT_FLAG_WORKLOOP | KEVENT_FLAG_DYNAMIC_KQ_MUST_EXIST) == -ENOENT);
+    CHECK(sys_kqueue_workloop_ctl(WL_CTL_DESTROY, 0, &params, sizeof(params)) == -ENOENT);
 
     // Errors from returned changes are delivered to the next servicer.
     request.flags = EV_ADD;

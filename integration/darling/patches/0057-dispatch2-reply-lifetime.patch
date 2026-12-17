@@ -1,0 +1,63 @@
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_workq.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_workq.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_workq.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_workq.c
+@@ -36,7 +36,7 @@ struct workq_note {
+ 	int16_t filter;
+ 	uint16_t flags;
+ 	int32_t qos;
+-	bool used;
++	bool used, awaiting_ack;
+ };
+ struct workq_slot {
+ 	struct wq_kevent_data delivery;
+@@ -110,7 +110,8 @@ long darling_kevent_workq_apply(uint64_t workloop, const struct kevent_qos_s* change,
+ 		else error = output.data;
+ 	}
+ 	if (!error && index >= 0) {
+-		if (change->flags & EV_DELETE) notes[index].used = false;
++		if ((change->flags & EV_DELETE) || (existing && notes[index].awaiting_ack && (change->flags & EV_ENABLE)))
++			notes[index].used = false;
+ 		else if (change->flags & EV_ADD) {
+ 			notes[index] = (struct workq_note){ .ident = change->ident,
+ 				.udata = change->udata, .filter = change->filter,
+@@ -124,7 +125,7 @@ long darling_kevent_workq_apply(uint64_t workloop, const struct kevent_qos_s* change,
+ 	}
+ 	libsimple_lock_unlock(&note_lock);
+ 	*receipt = *change;
+-	receipt->flags = EV_ERROR;
++	receipt->flags |= EV_ERROR;
+ 	receipt->data = error;
+ 	return -error;
+ }
+@@ -211,22 +212,28 @@ static void* manager(void* unused)
+ 			libsimple_lock_lock(&note_lock);
+ 			int index = -1;
+ 			for (int n = 0; n < WORKQ_NOTES; n++) {
+-				if (notes[n].used && !(notes[n].flags & EV_DISABLE) && notes[n].kernel_ident == event.ident &&
++				if (notes[n].used && !notes[n].awaiting_ack && !(notes[n].flags & EV_DISABLE) &&
++						notes[n].kernel_ident == event.ident &&
+ 						notes[n].filter == event.filter && notes[n].udata == event.udata) { index = n; break; }
+ 			}
+ 			struct workq_note note = {0};
+ 			if (index >= 0) {
++				// libkqueue disables a dispatch2 one-shot and defers deletion.
++				// Keep its identity for DELETE probes until the worker acks it.
++				// Removing it now reports ENOENT and lets dispatch free udata.
++				if ((notes[index].flags & (EV_ONESHOT | EV_DISPATCH2)) == (EV_ONESHOT | EV_DISPATCH2))
++					notes[index].awaiting_ack = true;
+ 				note = notes[index];
+ 				event.qos = note.qos;
+ 				event.ident = note.ident;
+-				if (!note.workloop && (note.flags & EV_ONESHOT)) notes[index].used = false;
++				if (!note.workloop && !note.awaiting_ack && (note.flags & EV_ONESHOT)) notes[index].used = false;
+ 			}
+ 			libsimple_lock_unlock(&note_lock);
+ 			if (index >= 0) {
+ 				if (note.workloop) {
+ 					long error = darling_workloop_post(note.workloop, &event, note.serial);
+ 					if (error) __atomic_store_n(&failed, (int)error, __ATOMIC_RELEASE);
+-					if (note.flags & EV_ONESHOT) {
++					if (!note.awaiting_ack && (note.flags & EV_ONESHOT)) {
+ 						libsimple_lock_lock(&note_lock);
+ 						if (notes[index].serial == note.serial) notes[index].used = false;
+ 						libsimple_lock_unlock(&note_lock);

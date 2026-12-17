@@ -5,6 +5,9 @@
 #include "ios27/exports.h"
 #include "ios27/binds.h"
 #include "ios27/process.h"
+#if defined(__unix__) || defined(__APPLE__)
+#include "cache_cli.h"
+#endif
 
 #include <stdint.h>
 #include <stdio.h>
@@ -136,6 +139,10 @@ int main(int argc, char **argv) {
                        (argc >= 2 && strcmp(argv[1], "run-contained") == 0);
     int image_argument = exec_mode ? 3 : 2;
     process_cli_options process;
+#if defined(__unix__) || defined(__APPLE__)
+    if (argc >= 3 && strcmp(argv[1], "cache-info") == 0)
+        return ios27_cache_info_cli(argc, argv);
+#endif
     if (argc >= 2 && strcmp(argv[1], "resolve-dyld") == 0) {
         const char *paths[IOS27_DYLD_MAX_CANDIDATES] = {0};
         ios27_dyld_candidates candidates;
@@ -169,6 +176,9 @@ int main(int argc, char **argv) {
                         "       ios27 symbols <thin-or-fat-arm64-macho>\n"
                         "       ios27 binds <thin-or-fat-arm64-macho>\n"
                         "       ios27 resolve-dyld <name> <loader> <main> [rpath ...]\n"
+                        "       ios27 cache-info <main-dyld-cache> [--images N] [--image-info PATH] [--image-deps PATH] [--resolve PATH SYMBOL] [--bind-image FILE] [--load-client FILE] [--census FILE] "
+                        "[--validate-slide] [--patch-info] [--validate-patches] [--patch-image PATH] "
+                        "[--map [--slide ADDR]]\n"
                         "       ios27 run-freestanding <trusted-macho> --unsafe\n"
                         "       ios27 run-contained <trusted-macho> --unsafe [process options]\n"
                         "       ios27 run-exec <trusted-ios27-loader> <trusted-macho> --unsafe [process options]\n"

@@ -1,0 +1,73 @@
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/mach/impl/mach_traps.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/mach/impl/mach_traps.h
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/mach/impl/mach_traps.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/mach/impl/mach_traps.h
+@@ -43,6 +43,7 @@
+ kern_return_t _kernelrpc_mach_port_type_impl(ipc_space_t task, mach_port_name_t name, mach_port_type_t* ptype);
+ kern_return_t _kernelrpc_mach_port_unguard_trap_impl(mach_port_name_t target, mach_port_name_t name, uint64_t guard);
+ kern_return_t _kernelrpc_mach_vm_allocate_trap_impl(mach_port_name_t target, mach_vm_offset_t *addr, mach_vm_size_t size, int flags);
++kern_return_t _kernelrpc_mach_vm_purgable_control_trap_impl(mach_port_name_t target, mach_vm_offset_t address, vm_purgable_t control, int *state);
+ kern_return_t _kernelrpc_mach_vm_deallocate_trap_impl(mach_port_name_t target, mach_vm_address_t address, mach_vm_size_t size);
+ kern_return_t _kernelrpc_mach_vm_map_trap_impl(mach_port_name_t target, mach_vm_offset_t *address, mach_vm_size_t size, mach_vm_offset_t mask, int flags, vm_prot_t cur_protection);
+ kern_return_t _kernelrpc_mach_vm_protect_trap_impl(mach_port_name_t target, mach_vm_address_t address, mach_vm_size_t size, boolean_t set_maximum, vm_prot_t new_protection);
+@@ -62,6 +63,7 @@
+ mach_port_name_t task_self_trap_impl(void);
+ 
+ kern_return_t mk_timer_arm_impl(mach_port_name_t name, uint64_t expire_time);
++kern_return_t mk_timer_arm_leeway_trap_impl(mach_port_name_t name, uint64_t mk_timer_flags, uint64_t expire_time, uint64_t mk_leeway);
+ kern_return_t mk_timer_cancel_impl(mach_port_name_t name, uint64_t *result_time);
+ kern_return_t mk_timer_destroy_impl(mach_port_name_t name);
+ mach_port_name_t mk_timer_create_impl(void);
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c
+@@ -848,6 +848,17 @@
+ 	return code;
+ }
+ 
++kern_return_t _kernelrpc_mach_vm_purgable_control_trap_impl(mach_port_name_t target, mach_vm_offset_t address, vm_purgable_t control, int *state)
++{
++	(void)target;
++	(void)address;
++	(void)control;
++	(void)state;
++	// Returning MACH_SEND_INVALID_DEST directs libsystem_kernel's mach_vm_purgable_control
++	// wrapper to fall back to the MIG _kernelrpc_mach_vm_purgable_control RPC in darlingserver.
++	return MACH_SEND_INVALID_DEST;
++}
++
+ kern_return_t mk_timer_arm_impl(mach_port_name_t name, uint64_t expire_time)
+ {
+ 	int code = dserver_rpc_mk_timer_arm(name, expire_time);
+@@ -860,6 +871,13 @@
+ 	return code;
+ }
+ 
++kern_return_t mk_timer_arm_leeway_trap_impl(mach_port_name_t name, uint64_t mk_timer_flags, uint64_t expire_time, uint64_t mk_leeway)
++{
++	(void)mk_timer_flags;
++	(void)mk_leeway;
++	return mk_timer_arm_impl(name, expire_time);
++}
++
+ kern_return_t mk_timer_cancel_impl(mach_port_name_t name, uint64_t *result_time)
+ {
+ 	int code = dserver_rpc_mk_timer_cancel(name, result_time);
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall_table.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall_table.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall_table.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall_table.c
+@@ -14,6 +14,7 @@
+ __attribute__((visibility("hidden")))
+ void* __mach_syscall_table[128] = {
+ 	[10] = _kernelrpc_mach_vm_allocate_trap_impl,
++	[11] = _kernelrpc_mach_vm_purgable_control_trap_impl,
+ 	[12] = _kernelrpc_mach_vm_deallocate_trap_impl,
+ 	[14] = _kernelrpc_mach_vm_protect_trap_impl,
+ 	[15] = _kernelrpc_mach_vm_map_trap_impl,
+@@ -67,6 +68,7 @@
+ 	[92] = mk_timer_destroy_impl,
+ 	[93] = mk_timer_arm_impl,
+ 	[94] = mk_timer_cancel_impl,
++	[95] = mk_timer_arm_leeway_trap_impl,
+ };
+ 
+ extern void __simple_printf(const char* format, ...);

@@ -17,7 +17,10 @@
 #define EV_CLEAR 0x20
 #define EV_ONESHOT 0x10
 #define EV_RECEIPT 0x40
+#define EV_DISPATCH 0x80
 #define EV_UDATA_SPECIFIC 0x100
+#define EV_DISPATCH2 (EV_DISPATCH | EV_UDATA_SPECIFIC)
+#define EVFILT_MACHPORT (-8)
 #define EV_ERROR 0x4000
 #define EVFILT_TIMER (-7)
 #define EVFILT_USER (-10)
@@ -41,6 +44,8 @@ static int pending_priority;
 static unsigned requests;
 static struct wq_kevent_data *delivery_log[2048];
 static struct kevent64_s last_change;
+static struct kevent64_s ready_event;
+static int ready_count;
 static void *(*start_manager)(void *);
 #define CHECK(c) do { ++checks; if (!(c)) { fprintf(stderr, "line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 static void libsimple_lock_init(int *value) { *value = 0; }
@@ -56,7 +61,13 @@ static long sys_close_nocancel(int fd) { CHECK(fd == 42); ++closes; return 0; }
 static long sys_kevent64(int fd, const struct kevent64_s *input, int ninput,
         struct kevent64_s *output, int noutput, unsigned flags, const struct timespec *timeout) {
     CHECK(fd == 42 && flags == 0);
-    if (!ninput) { CHECK(noutput == 16 && timeout == NULL); return -EIO; }
+    if (!ninput) {
+        CHECK(noutput == 16 && timeout == NULL);
+        if (!ready_count) return -EIO;
+        --ready_count;
+        *output = ready_event;
+        return 1;
+    }
     CHECK(ninput == 1 && noutput == 1 && input && output && timeout);
     CHECK((input->flags & EV_RECEIPT) && timeout->tv_sec == 0 && timeout->tv_nsec == 0);
     ++kernel_changes;

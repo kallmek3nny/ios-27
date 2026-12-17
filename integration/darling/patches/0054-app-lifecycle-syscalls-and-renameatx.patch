@@ -1,0 +1,247 @@
+diff --git a/darling/src/libsystem_kernel/emulation/CMakeLists.txt b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+--- a/darling/src/libsystem_kernel/emulation/CMakeLists.txt
++++ b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+@@ -202,6 +202,7 @@
+ 	src/xnu_syscall/bsd/impl/misc/thread_selfid.c
+ 	src/xnu_syscall/bsd/impl/misc/thread_selfusage.c
+ 	src/xnu_syscall/bsd/impl/misc/work_interval_ctl.c
++	src/xnu_syscall/bsd/impl/misc/memorystatus_control.c
+ 	src/xnu_syscall/bsd/impl/mman/madvise.c
+ 	src/xnu_syscall/bsd/impl/mman/mman.c
+ 	src/xnu_syscall/bsd/impl/mman/msync.c
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+@@ -64,6 +64,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/thread_selfid.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/thread_selfusage.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/work_interval_ctl.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/misc/memorystatus_control.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/mman/madvise.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/mman/mman.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/mman/msync.h>
+@@ -487,6 +488,9 @@
+ 	[430] = sys_fileport_makeport,
+ 	[431] = sys_fileport_makefd,
+ 	[432] = sys_audit_session_port,
++	[433] = sys_pid_suspend,
++	[434] = sys_pid_resume,
++	[440] = sys_memorystatus_control,
+ 	[441] = sys_guarded_open_np,
+ 	[442] = sys_guarded_close_np,
+ 	[443] = sys_guarded_kqueue_np,
+@@ -494,6 +498,7 @@
+ 	[446] = sys_proc_rlimit_control,
+ 	[447] = sys_connectx,
+ 	[448] = sys_disconnectx,
++	[451] = sys_telemetry,
+ 	[461] = sys_getattrlistbulk,
+ 	[462] = sys_clonefileat,
+ 	[463] = sys_openat,
+@@ -513,11 +518,13 @@
+ 	[478] = sys_bsdthread_ctl,
+ 	[482] = sys_thread_selfusage,
+ 	[483] = sys_csrctl,
++	[494] = sys_persona,
+ 	[499] = sys_work_interval_ctl,
+ 	[500] = sys_getentropy,
+ 	[515] = sys_ulock_wait,
+ 	[516] = sys_ulock_wake,
+ 	[517] = sys_fclonefileat,
++	[488] = sys_renameatx_np,
+ 	[489] = sys_mremap_encrypted,
+ 	[520] = sys_terminate_with_payload,
+ 	[521] = sys_abort_with_payload,
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/memorystatus_control.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/memorystatus_control.h
+new file mode 100644
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/memorystatus_control.h
+@@ -0,0 +1,13 @@
++#ifndef LINUX_MEMORYSTATUS_CONTROL_H
++#define LINUX_MEMORYSTATUS_CONTROL_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++long sys_pid_suspend(int pid);
++long sys_pid_resume(int pid);
++long sys_memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void* buffer, size_t buffersize);
++long sys_telemetry(uint64_t cmd, uint64_t deadline, uint64_t interval, uint64_t leeway, uint64_t arg4, uint64_t arg5);
++long sys_persona(uint32_t operation, uint32_t flags, void* info, uint32_t* id, size_t* idlen, char* path);
++
++#endif
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/memorystatus_control.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/memorystatus_control.c
+new file mode 100644
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/memorystatus_control.c
+@@ -0,0 +1,110 @@
++#include <darling/emulation/xnu_syscall/bsd/impl/misc/memorystatus_control.h>
++
++#include <sys/errno.h>
++#include <string.h>
++
++#define MEMORYSTATUS_CMD_GET_PRIORITY_LIST              1u
++#define MEMORYSTATUS_CMD_SET_PRIORITY_PROPERTIES        2u
++#define MEMORYSTATUS_CMD_GET_JETSAM_SNAPSHOT            3u
++#define MEMORYSTATUS_CMD_GET_PRESSURE_STATUS            4u
++#define MEMORYSTATUS_CMD_SET_JETSAM_HIGH_WATER_MARK     5u
++#define MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT          6u
++#define MEMORYSTATUS_CMD_SET_MEMLIMIT_PROPERTIES        7u
++#define MEMORYSTATUS_CMD_GET_MEMLIMIT_PROPERTIES        8u
++#define MEMORYSTATUS_CMD_PRIVILEGED_LISTENER_ENABLE     9u
++#define MEMORYSTATUS_CMD_PRIVILEGED_LISTENER_DISABLE    10u
++#define MEMORYSTATUS_CMD_AGGRESSIVE_JETSAM_LENIENT_EN   11u
++#define MEMORYSTATUS_CMD_AGGRESSIVE_JETSAM_LENIENT_DIS  12u
++#define MEMORYSTATUS_CMD_GET_MEMLIMIT_EXCESS            13u
++#define MEMORYSTATUS_CMD_ELEVATED_INACTIVE_EN           14u
++#define MEMORYSTATUS_CMD_ELEVATED_INACTIVE_DIS          15u
++#define MEMORYSTATUS_CMD_SET_PROCESS_IS_MANAGED         16u
++#define MEMORYSTATUS_CMD_GET_PROCESS_IS_MANAGED         17u
++#define MEMORYSTATUS_CMD_SET_PROCESS_IS_FREEZABLE       18u
++#define MEMORYSTATUS_CMD_GET_PROCESS_IS_FREEZABLE       19u
++#define MEMORYSTATUS_CMD_FREEZER_CONTROL                20u
++#define MEMORYSTATUS_CMD_GET_AGGRESSIVE_JETSAM_LENIENT  21u
++#define MEMORYSTATUS_CMD_INCREASE_JETSAM_TASK_LIMIT     22u
++#define MEMORYSTATUS_CMD_GET_PROCESS_IS_FROZEN          24u
++#define MEMORYSTATUS_CMD_GRP_SET_PROPERTIES             100u
++
++long sys_pid_suspend(int pid)
++{
++	if (pid <= 0)
++		return -EINVAL;
++	return 0;
++}
++
++long sys_pid_resume(int pid)
++{
++	if (pid <= 0)
++		return -EINVAL;
++	return 0;
++}
++
++long sys_memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void* buffer, size_t buffersize)
++{
++	(void)pid;
++	(void)flags;
++
++	switch (command) {
++	case MEMORYSTATUS_CMD_GET_PRIORITY_LIST:
++	case MEMORYSTATUS_CMD_GET_JETSAM_SNAPSHOT:
++		return 0;
++
++	case MEMORYSTATUS_CMD_GET_PRESSURE_STATUS:
++	case MEMORYSTATUS_CMD_GET_MEMLIMIT_EXCESS:
++	case MEMORYSTATUS_CMD_GET_PROCESS_IS_MANAGED:
++	case MEMORYSTATUS_CMD_GET_PROCESS_IS_FREEZABLE:
++	case MEMORYSTATUS_CMD_GET_AGGRESSIVE_JETSAM_LENIENT:
++	case MEMORYSTATUS_CMD_GET_PROCESS_IS_FROZEN:
++		return 0;
++
++	case MEMORYSTATUS_CMD_GET_MEMLIMIT_PROPERTIES:
++		if (buffer != NULL && buffersize > 0)
++			memset(buffer, 0, buffersize);
++		return 0;
++
++	case MEMORYSTATUS_CMD_SET_PRIORITY_PROPERTIES:
++	case MEMORYSTATUS_CMD_SET_JETSAM_HIGH_WATER_MARK:
++	case MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT:
++	case MEMORYSTATUS_CMD_SET_MEMLIMIT_PROPERTIES:
++	case MEMORYSTATUS_CMD_PRIVILEGED_LISTENER_ENABLE:
++	case MEMORYSTATUS_CMD_PRIVILEGED_LISTENER_DISABLE:
++	case MEMORYSTATUS_CMD_AGGRESSIVE_JETSAM_LENIENT_EN:
++	case MEMORYSTATUS_CMD_AGGRESSIVE_JETSAM_LENIENT_DIS:
++	case MEMORYSTATUS_CMD_ELEVATED_INACTIVE_EN:
++	case MEMORYSTATUS_CMD_ELEVATED_INACTIVE_DIS:
++	case MEMORYSTATUS_CMD_SET_PROCESS_IS_MANAGED:
++	case MEMORYSTATUS_CMD_SET_PROCESS_IS_FREEZABLE:
++	case MEMORYSTATUS_CMD_FREEZER_CONTROL:
++	case MEMORYSTATUS_CMD_INCREASE_JETSAM_TASK_LIMIT:
++	case MEMORYSTATUS_CMD_GRP_SET_PROPERTIES:
++		return 0;
++
++	default:
++		return 0;
++	}
++}
++
++long sys_telemetry(uint64_t cmd, uint64_t deadline, uint64_t interval, uint64_t leeway, uint64_t arg4, uint64_t arg5)
++{
++	(void)cmd;
++	(void)deadline;
++	(void)interval;
++	(void)leeway;
++	(void)arg4;
++	(void)arg5;
++	return -ENOTSUP;
++}
++
++long sys_persona(uint32_t operation, uint32_t flags, void* info, uint32_t* id, size_t* idlen, char* path)
++{
++	(void)operation;
++	(void)flags;
++	(void)info;
++	(void)id;
++	(void)idlen;
++	(void)path;
++	return -ENOTSUP;
++}
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/renameat.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/renameat.h
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/renameat.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/renameat.h
+@@ -2,5 +2,6 @@
+ #define LINUX_RENAMEAT_H
+ 
+ long sys_renameat(int oldfd, const char* oldpath, int newfd, const char* newpath);
++long sys_renameatx_np(int oldfd, const char* oldpath, int newfd, const char* newpath, unsigned int flags);
+ 
+ #endif // LINUX_RENAMEAT_H
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/renameat.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/renameat.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/renameat.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/renameat.c
+@@ -40,3 +40,46 @@
+ 
+ 	return 0;
+ }
++
++#define DARWIN_RENAME_SECLUDE 0x00000001u
++#define DARWIN_RENAME_SWAP    0x00000002u
++#define DARWIN_RENAME_EXCL    0x00000004u
++
++#define LINUX_RENAME_NOREPLACE (1u << 0)
++#define LINUX_RENAME_EXCHANGE  (1u << 1)
++
++long sys_renameatx_np(int oldfd, const char* oldpath, int newfd, const char* newpath, unsigned int flags)
++{
++	int ret;
++	unsigned int linux_flags = 0;
++	struct vchroot_expand_args vc, vc2;
++
++	if (flags & DARWIN_RENAME_SWAP)
++		linux_flags |= LINUX_RENAME_EXCHANGE;
++	if (flags & DARWIN_RENAME_EXCL)
++		linux_flags |= LINUX_RENAME_NOREPLACE;
++
++	if (linux_flags == 0)
++		return sys_renameat(oldfd, oldpath, newfd, newpath);
++
++	vc.flags = 0;
++	vc.dfd = atfd(oldfd);
++	strcpy(vc.path, oldpath);
++
++	vc2.flags = 0;
++	vc2.dfd = atfd(newfd);
++	strcpy(vc2.path, newpath);
++
++	ret = vchroot_expand(&vc);
++	if (ret < 0)
++		return errno_linux_to_bsd(ret);
++	ret = vchroot_expand(&vc2);
++	if (ret < 0)
++		return errno_linux_to_bsd(ret);
++
++	ret = LINUX_SYSCALL(__NR_renameat2, vc.dfd, vc.path, vc2.dfd, vc2.path, linux_flags);
++	if (ret < 0)
++		return errno_linux_to_bsd(ret);
++
++	return 0;
++}

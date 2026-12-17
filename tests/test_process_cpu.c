@@ -2,6 +2,7 @@
 #include "process_internal.h"
 #include "ios27/darwin_object.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
@@ -66,16 +67,47 @@ static int set_cpu_limits(rlim_t soft, rlim_t hard) {
 /* /proc exposes the only child of this deliberately single-threaded
  * launcher. A pidfd then observes its death without reaping somebody else's
  * child, sending a signal to the guest, or relying on PID reuse. */
+/* The launcher's single child. /proc/PID/task/TID/children needs
+ * CONFIG_PROC_CHILDREN, which some kernels (e.g. Kata guests) omit, so fall
+ * back to scanning /proc/N/stat for a process whose parent is the launcher.
+ * The launcher only ever has one child at a time (the guest). */
 static pid_t guest_pid(pid_t launcher) {
     char path[100];
     long child = -1;
     FILE *file;
+    DIR *proc;
+    struct dirent *entry;
     (void)snprintf(path, sizeof(path), "/proc/%ld/task/%ld/children",
                    (long)launcher, (long)launcher);
     file = fopen(path, "r");
-    if (!file) return -1;
-    if (fscanf(file, "%ld", &child) != 1) child = -1;
-    (void)fclose(file);
+    if (file) {
+        if (fscanf(file, "%ld", &child) != 1) child = -1;
+        (void)fclose(file);
+        return (pid_t)child;
+    }
+    proc = opendir("/proc");
+    if (!proc) return -1;
+    while ((entry = readdir(proc)) != NULL) {
+        char stat[512], *close_paren;
+        long pid, parent;
+        size_t n;
+        if (entry->d_name[0] < '1' || entry->d_name[0] > '9') continue;
+        pid = strtol(entry->d_name, NULL, 10);
+        (void)snprintf(path, sizeof(path), "/proc/%ld/stat", pid);
+        file = fopen(path, "r");
+        if (!file) continue;
+        n = fread(stat, 1u, sizeof(stat) - 1u, file);
+        (void)fclose(file);
+        stat[n] = '\0';
+        /* comm may contain spaces or parentheses: parse after the last ')' */
+        close_paren = strrchr(stat, ')');
+        if (!close_paren || sscanf(close_paren + 1, " %*c %ld", &parent) != 1) continue;
+        if (parent == (long)launcher) {
+            child = pid;
+            break;
+        }
+    }
+    (void)closedir(proc);
     return (pid_t)child;
 }
 

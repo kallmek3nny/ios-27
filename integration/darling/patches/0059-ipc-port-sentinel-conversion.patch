@@ -1,0 +1,26 @@
+diff --git a/duct-tape/xnu/osfmk/ipc/ipc_port.h b/duct-tape/xnu/osfmk/ipc/ipc_port.h
+--- a/duct-tape/xnu/osfmk/ipc/ipc_port.h
++++ b/duct-tape/xnu/osfmk/ipc/ipc_port.h
+@@ -266,7 +266,21 @@
+ #define IP_VALID(port)          IPC_PORT_VALID(port)
+ 
+ #define ip_object_to_port(io)   __container_of(io, struct ipc_port, ip_object)
+-#define ip_to_object(port)      (&(port)->ip_object)
++
++/* Optional reply and voucher fields can contain sentinels during copyin
++ * and cleanup. Only a live port pointer designates an embedded object. */
++static inline ipc_object_t
++ip_to_object(ipc_port_t port)
++{
++	if (port == IP_NULL) {
++		return IO_NULL;
++	}
++	if (port == IP_DEAD) {
++		return IO_DEAD;
++	}
++	return &port->ip_object;
++}
++
+ #define ip_active(port)         io_active(ip_to_object(port))
+ #define ip_lock_init(port)      io_lock_init(ip_to_object(port))
+ #define ip_lock_held(port)      io_lock_held(ip_to_object(port))

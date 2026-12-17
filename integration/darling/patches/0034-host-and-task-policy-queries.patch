@@ -1,0 +1,933 @@
+diff --git a/duct-tape/CMakeLists.txt b/duct-tape/CMakeLists.txt
+--- a/duct-tape/CMakeLists.txt
++++ b/duct-tape/CMakeLists.txt
+@@ -402,17 +402,22 @@ target_link_libraries(darlingserver_duct_tape PUBLIC
+ 	libsimple_darlingserver
+ )
+ 
+-# In-process test of the voucher attribute managers against XNU's voucher code
+-# (tests/host/voucher_attr_test.c). It needs this directory's XNU environment,
+-# so it is defined here rather than in tests/.
+-add_executable(dtape_voucher_attr_test ../tests/host/voucher_attr_test.c)
+-target_include_directories(dtape_voucher_attr_test PRIVATE
+-	internal-include
+-	${CMAKE_CURRENT_BINARY_DIR}/../internal-include
+-	../include
+-)
+-target_link_libraries(dtape_voucher_attr_test PRIVATE darlingserver_duct_tape)
+-set_target_properties(dtape_voucher_attr_test PROPERTIES LINKER_LANGUAGE CXX)
+-# like darlingserver: drop the unused XNU sections, which reference symbols nothing provides
+-target_link_options(dtape_voucher_attr_test PRIVATE -pthread -Wl,--gc-sections)
+-add_test(NAME darlingserver_voucher_attrs COMMAND dtape_voucher_attr_test)
++# In-process tests of duct-tape against XNU's own code (tests/host/*_test.c that
++# include dtape_test_harness.h). They need this directory's XNU environment, so
++# they are defined here rather than in tests/.
++function(dtape_inprocess_test name topic)
++	add_executable(${name} ../tests/host/${topic}_test.c)
++	target_include_directories(${name} PRIVATE
++		internal-include
++		${CMAKE_CURRENT_BINARY_DIR}/../internal-include
++		../include
++	)
++	target_link_libraries(${name} PRIVATE darlingserver_duct_tape)
++	set_target_properties(${name} PROPERTIES LINKER_LANGUAGE CXX)
++	# like darlingserver: drop the unused XNU sections, which reference symbols nothing provides
++	target_link_options(${name} PRIVATE -pthread -Wl,--gc-sections)
++	add_test(NAME darlingserver_${topic} COMMAND ${name})
++endfunction()
++
++dtape_inprocess_test(dtape_voucher_attr_test voucher_attr)
++dtape_inprocess_test(dtape_host_task_policy_test host_task_policy)
+diff --git a/duct-tape/src/host.c b/duct-tape/src/host.c
+--- a/duct-tape/src/host.c
++++ b/duct-tape/src/host.c
+@@ -1,6 +1,8 @@
+ #include <darlingserver/duct-tape/stubs.h>
+ 
+ #include <kern/host.h>
++#include <mach/processor_info.h>
++#include <mach/task_info.h>
+ #include <mach_debug/mach_debug.h>
+ 
+ #include <libsimple/lock.h>
+@@ -29,6 +31,9 @@ long sysconf(int name);
+ #define _SC_NPROCESSORS_ONLN 84
+ #define _SC_PAGESIZE 30
+ 
++// XNU's default timeshare quantum (std_quantum_us is 10 ms)
++#define DTAPE_HOST_SCHED_QUANTUM_MS 10
++
+ // Linux file access
+ int open(const char* path, int flags, ...);
+ long read(int fd, void* buffer, unsigned long count);
+@@ -254,14 +259,57 @@ kern_return_t host_info(host_t host, host_flavor_t flavor, host_info_t info, mac
+ 			return KERN_SUCCESS;
+ 		};
+ 
+-		case HOST_SCHED_INFO:
+-			dtape_stub_unsafe("HOST_SCHED_INFO");
++		case HOST_SCHED_INFO: {
++			// <based-on from="xnu://7195.141.2/osfmk/kern/host.c">
++			host_sched_info_t sched_info;
++
++			if (*count < HOST_SCHED_INFO_COUNT) {
++				return KERN_FAILURE;
++			}
++
++			// Linux schedules the threads; report XNU's default timeshare quantum (10 ms)
++			sched_info = (host_sched_info_t)info;
++			sched_info->min_timeout = sched_info->min_quantum = DTAPE_HOST_SCHED_QUANTUM_MS;
++
++			*count = HOST_SCHED_INFO_COUNT;
++			return KERN_SUCCESS;
++			// </based-on>
++		}
++
+ 		case HOST_RESOURCE_SIZES:
+-			dtape_stub_unsafe("HOST_RESOURCE_SIZES");
+-		case HOST_CAN_HAS_DEBUGGER:
+-			dtape_stub_unsafe("HOST_CAN_HAS_DEBUGGER");
++			// <copied from="xnu://7195.141.2/osfmk/kern/host.c">
++			if (*count < HOST_RESOURCE_SIZES_COUNT) {
++				return KERN_FAILURE;
++			}
++
++			/* XXX Fail until ledgers are implemented */
++			return KERN_INVALID_ARGUMENT;
++			// </copied>
++
++		case HOST_CAN_HAS_DEBUGGER: {
++			host_can_has_debugger_info_t can_has_debugger_info;
++
++			if (*count < HOST_CAN_HAS_DEBUGGER_COUNT) {
++				return KERN_FAILURE;
++			}
++
++			// there is no kernel debugger (XNU's answer on a production kernel)
++			can_has_debugger_info = (host_can_has_debugger_info_t)info;
++			can_has_debugger_info->can_has_debugger = 0;
++			*count = HOST_CAN_HAS_DEBUGGER_COUNT;
++
++			return KERN_SUCCESS;
++		}
++
+ 		case HOST_VM_PURGABLE:
+-			dtape_stub_unsafe("HOST_VM_PURGABLE");
++			if (*count < HOST_VM_PURGABLE_COUNT) {
++				return KERN_FAILURE;
++			}
++
++			// no purgeable memory is tracked: every queue is empty
++			memset(info, 0, HOST_VM_PURGABLE_COUNT * sizeof(integer_t));
++			*count = HOST_VM_PURGABLE_COUNT;
++			return KERN_SUCCESS;
+ 
+ 		case HOST_MACH_MSG_TRAP:
+ 		case HOST_SEMAPHORE_TRAPS:
+@@ -331,9 +379,94 @@ static void linux_vm_page_counts(natural_t* free_count, natural_t* active_count,
+ 	*wire_count = (natural_t)(buffers * mem_unit / page_size);
+ };
+ 
++// Linux's per-CPU times from /proc/stat, in USER_HZ (100 Hz) ticks like XNU's.
++// Returns false if the file cannot be read (Android denies it to apps).
++static bool linux_cpu_ticks(uint64_t ticks[CPU_STATE_MAX]) {
++	char buffer[256];
++	long length;
++	int fd;
++	uint64_t fields[8] = {0};
++	size_t field = 0;
++	const char* ptr;
++
++	fd = open("/proc/stat", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
++	if (fd < 0) {
++		return false;
++	}
++	length = read(fd, buffer, sizeof(buffer) - 1);
++	close(fd);
++	if (length < 4 || memcmp(buffer, "cpu ", 4) != 0) {
++		return false;
++	}
++	buffer[length] = '\0';
++
++	// "cpu  user nice system idle iowait irq softirq steal ..."
++	ptr = buffer + 3;
++	while (field < sizeof(fields) / sizeof(fields[0]) && *ptr != '\n' && *ptr != '\0') {
++		while (*ptr == ' ') {
++			++ptr;
++		}
++		if (*ptr < '0' || *ptr > '9') {
++			break;
++		}
++		while (*ptr >= '0' && *ptr <= '9') {
++			fields[field] = (fields[field] * 10) + (uint64_t)(*ptr - '0');
++			++ptr;
++		}
++		++field;
++	}
++	if (field < 4) {
++		return false;
++	}
++
++	ticks[CPU_STATE_USER] = fields[0];
++	ticks[CPU_STATE_NICE] = fields[1];
++	ticks[CPU_STATE_SYSTEM] = fields[2] + fields[5] + fields[6]; // system, irq, softirq
++	ticks[CPU_STATE_IDLE] = fields[3] + fields[4];                // idle, iowait
++	return true;
++};
++
+ kern_return_t host_statistics(host_t host, host_flavor_t flavor, host_info_t info, mach_msg_type_number_t* count) {
++	static libsimple_once_t once_token = LIBSIMPLE_ONCE_INITIALIZER;
++	static struct sysinfo cached_sysinfo;
++
++	if (host == HOST_NULL) {
++		return KERN_INVALID_HOST;
++	}
++
+ 	switch (flavor) {
+-		// we can get away with not implementing it
++		case HOST_LOAD_INFO: {
++			host_load_info_t load_info;
++			struct sysinfo current;
++			long cpus;
++
++			if (*count < HOST_LOAD_INFO_COUNT) {
++				return KERN_FAILURE;
++			}
++
++			load_info = (host_load_info_t)info;
++			memset(load_info, 0, sizeof(*load_info));
++
++			// Linux load averages are fixed-point with 16 fractional bits; XNU's are scaled by LOAD_SCALE
++			cpus = sysconf(_SC_NPROCESSORS_ONLN);
++			if (cpus < 1) {
++				cpus = 1;
++			}
++			if (sysinfo(&current) == 0) {
++				for (size_t i = 0; i < 3; ++i) {
++					uint64_t load = ((uint64_t)current.loads[i] * LOAD_SCALE) >> 16;
++					uint64_t capacity = (uint64_t)cpus * LOAD_SCALE;
++
++					load_info->avenrun[i] = (integer_t)((load > INT32_MAX) ? INT32_MAX : load);
++					// the Mach factor is the idle processor capacity
++					load_info->mach_factor[i] = (integer_t)((load < capacity) ? (capacity - load) : 0);
++				}
++			}
++
++			*count = HOST_LOAD_INFO_COUNT;
++			return KERN_SUCCESS;
++		}
++
+ 		case HOST_VM_INFO: {
+ 			vm_statistics_t stat32 = (vm_statistics_t)info;
+ 
+@@ -348,12 +481,73 @@ kern_return_t host_statistics(host_t host, host_flavor_t flavor, host_info_t inf
+ 			return KERN_SUCCESS;
+ 		}
+ 
+-		case HOST_CPU_LOAD_INFO:
+-			dtape_stub_safe("HOST_CPU_LOAD_INFO");
+-			return KERN_INVALID_ARGUMENT;
++		case HOST_CPU_LOAD_INFO: {
++			host_cpu_load_info_t cpu_load_info;
++			uint64_t ticks[CPU_STATE_MAX] = {0};
++
++			if (*count < HOST_CPU_LOAD_INFO_COUNT) {
++				return KERN_FAILURE;
++			}
++
++			if (!linux_cpu_ticks(ticks)) {
++				// no per-state times: report every CPU idle since boot, so that totals still advance
++				long cpus = sysconf(_SC_NPROCESSORS_ONLN);
++
++				libsimple_once(&once_token, cache_sysinfo, &cached_sysinfo);
++				struct sysinfo current;
++				if (sysinfo(&current) != 0) {
++					current = cached_sysinfo;
++				}
++				ticks[CPU_STATE_IDLE] = (uint64_t)((current.uptime > 0) ? current.uptime : 0) * 100 * (uint64_t)((cpus > 0) ? cpus : 1);
++			}
++
++			// XNU's counters are 32 bits wide and wrap
++			cpu_load_info = (host_cpu_load_info_t)info;
++			for (size_t state = 0; state < CPU_STATE_MAX; ++state) {
++				cpu_load_info->cpu_ticks[state] = (natural_t)ticks[state];
++			}
++
++			*count = HOST_CPU_LOAD_INFO_COUNT;
++			return KERN_SUCCESS;
++		}
++
++		case HOST_EXPIRED_TASK_INFO: {
++			// <copied from="xnu://7195.141.2/osfmk/kern/host.c">
++			if (*count < TASK_POWER_INFO_COUNT) {
++				return KERN_FAILURE;
++			}
++
++			task_power_info_t tinfo1 = (task_power_info_t)info;
++			task_power_info_v2_t tinfo2 = (task_power_info_v2_t)info;
++
++			tinfo1->task_interrupt_wakeups = dead_task_statistics.task_interrupt_wakeups;
++			tinfo1->task_platform_idle_wakeups = dead_task_statistics.task_platform_idle_wakeups;
++
++			tinfo1->task_timer_wakeups_bin_1 = dead_task_statistics.task_timer_wakeups_bin_1;
++
++			tinfo1->task_timer_wakeups_bin_2 = dead_task_statistics.task_timer_wakeups_bin_2;
++
++			tinfo1->total_user = dead_task_statistics.total_user_time;
++			tinfo1->total_system = dead_task_statistics.total_system_time;
++			if (*count < TASK_POWER_INFO_V2_COUNT) {
++				*count = TASK_POWER_INFO_COUNT;
++			} else if (*count >= TASK_POWER_INFO_V2_COUNT) {
++				tinfo2->gpu_energy.task_gpu_utilisation = dead_task_statistics.task_gpu_ns;
++#if defined(__arm__) || defined(__arm64__)
++				tinfo2->task_energy = dead_task_statistics.task_energy;
++				tinfo2->task_ptime = dead_task_statistics.total_ptime;
++				tinfo2->task_pset_switches = dead_task_statistics.total_pset_switches;
++#endif
++				*count = TASK_POWER_INFO_V2_COUNT;
++			}
++
++			return KERN_SUCCESS;
++			// </copied>
++		}
+ 
+ 		default:
+-			dtape_stub_unsafe();
++			// the flavor is guest-controlled: reject it as XNU does, never abort the server
++			return KERN_INVALID_ARGUMENT;
+ 	}
+ };
+ 
+diff --git a/duct-tape/src/task.c b/duct-tape/src/task.c
+--- a/duct-tape/src/task.c
++++ b/duct-tape/src/task.c
+@@ -610,8 +610,78 @@ void task_name_deallocate(task_name_t task_name) {
+ 	dtape_stub_unsafe();
+ };
+ 
++/*
++ * There is no task policy engine: task_policy_set() accepts and ignores every
++ * change, so each task keeps the policy XNU gives a new task. This reports that
++ * policy with XNU's flavors, size checks and privilege check
++ * (osfmk/kern/task_policy.c), so that a query cannot abort the server.
++ */
+ kern_return_t task_policy_get(task_t task, task_policy_flavor_t flavor, task_policy_t policy_info, mach_msg_type_number_t* count, boolean_t* get_default) {
+-	dtape_stub_unsafe();
++	if (task == TASK_NULL || task == kernel_task) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	switch (flavor) {
++		case TASK_CATEGORY_POLICY: {
++			task_category_policy_t info = (task_category_policy_t)policy_info;
++
++			if (*count < TASK_CATEGORY_POLICY_COUNT) {
++				return KERN_INVALID_ARGUMENT;
++			}
++
++			// the default and the current role are both TASK_UNSPECIFIED
++			info->role = TASK_UNSPECIFIED;
++			break;
++		}
++
++		case TASK_BASE_QOS_POLICY:
++		case TASK_OVERRIDE_QOS_POLICY: {
++			task_qos_policy_t info = (task_qos_policy_t)policy_info;
++
++			if (*count < TASK_QOS_POLICY_COUNT) {
++				return KERN_INVALID_ARGUMENT;
++			}
++
++			info->task_latency_qos_tier = LATENCY_QOS_TIER_UNSPECIFIED;
++			info->task_throughput_qos_tier = THROUGHPUT_QOS_TIER_UNSPECIFIED;
++			break;
++		}
++
++		case TASK_POLICY_STATE: {
++			task_policy_state_t info = (task_policy_state_t)policy_info;
++
++			if (*count < TASK_POLICY_STATE_COUNT) {
++				return KERN_INVALID_ARGUMENT;
++			}
++
++			/* Only root can get this info */
++			if (current_task()->sec_token.val[0] != 0) {
++				return KERN_PROTECTION_FAILURE;
++			}
++
++			memset(info, 0, sizeof(*info));
++			break;
++		}
++
++		case TASK_SUPPRESSION_POLICY: {
++			task_suppression_policy_t info = (task_suppression_policy_t)policy_info;
++
++			if (*count < TASK_SUPPRESSION_POLICY_COUNT) {
++				return KERN_INVALID_ARGUMENT;
++			}
++
++			// no suppression; this is also XNU's default
++			memset(info, 0, sizeof(*info));
++			info->timer_throttle = LATENCY_QOS_TIER_UNSPECIFIED;
++			break;
++		}
++
++		default:
++			// the flavor is guest-controlled: reject it as XNU does, never abort the server
++			return KERN_INVALID_ARGUMENT;
++	}
++
++	return KERN_SUCCESS;
+ };
+ 
+ void task_policy_get_deallocate(task_policy_get_t task_policy_get) {
+diff --git a/tests/host/dtape_test_harness.h b/tests/host/dtape_test_harness.h
+new file mode 100644
+--- /dev/null
++++ b/tests/host/dtape_test_harness.h
+@@ -0,0 +1,161 @@
++// Shared harness for in-process duct-tape tests: boots duct-tape (XNU's IPC
++// layer) with minimal hooks and creates tasks whose threads the tests "become".
++// Include once, from a single test source.
++
++#ifndef DTAPE_TEST_HARNESS_H
++#define DTAPE_TEST_HARNESS_H
++
++#include <darlingserver/duct-tape.h>
++#include <darlingserver/duct-tape/hooks.h>
++
++int printf(const char* format, ...);
++void exit(int status);
++
++static unsigned checks;
++
++#define CHECK(cond) do { \
++	++checks; \
++	if (!(cond)) { \
++		printf("FAIL line %d: %s\n", __LINE__, #cond); \
++		exit(1); \
++	} \
++} while (0)
++
++#define CHECK_KR(expr, expected) do { \
++	kern_return_t _kr = (expr); \
++	++checks; \
++	if (_kr != (expected)) { \
++		printf("FAIL line %d: %s returned %d, expected %d\n", __LINE__, #expr, _kr, (expected)); \
++		exit(1); \
++	} \
++} while (0)
++
++// -- hooks ------------------------------------------------------------------
++
++static dtape_task_t* current_task_ptr;
++static dtape_thread_t* current_thread_ptr;
++static dtape_eternal_id_t next_eternal_id = 1;
++// setup (dtape_init() and task creation) runs without a current thread and warns about its
++// locks, as darlingserver's own startup does; anything logged after setup is shown
++static bool initialized;
++
++#define UNEXPECTED(name) do { printf("FAIL: unexpected hook %s\n", name); exit(2); } while (0)
++
++static dtape_task_t* hook_current_task(void) { return current_task_ptr; }
++static dtape_thread_t* hook_current_thread(void) { return current_thread_ptr; }
++static void hook_timer_arm(uint64_t absolute_ns, bool override) { (void)absolute_ns; (void)override; }
++static void hook_log(dtape_log_level_t level, const char* message) {
++	if (level >= dtape_log_level_error || (initialized && level >= dtape_log_level_warning)) {
++		printf("[dtape %d] %s\n", (int)level, message);
++	}
++}
++static bool hook_log_enabled(dtape_log_level_t level) { return level >= dtape_log_level_warning; }
++static void hook_get_load_info(dtape_load_info_t* info) { __builtin_memset(info, 0, sizeof(*info)); }
++static void hook_thread_suspend(void* ctx, dtape_thread_continuation_callback_f cb, void* cb_ctx, libsimple_lock_t* unlock_me) { (void)ctx; (void)cb; (void)cb_ctx; (void)unlock_me; UNEXPECTED("thread_suspend"); }
++static void hook_thread_resume(void* ctx) { (void)ctx; }
++static void hook_thread_terminate(void* ctx) { (void)ctx; UNEXPECTED("thread_terminate"); }
++static dtape_thread_t* hook_thread_create_kernel(void) { UNEXPECTED("thread_create_kernel"); return NULL; }
++static void hook_thread_setup(void* ctx, dtape_thread_continuation_callback_f cb, void* cb_ctx) { (void)ctx; (void)cb; (void)cb_ctx; UNEXPECTED("thread_setup"); }
++static void hook_thread_set_pending_signal(void* ctx, int signal) { (void)ctx; (void)signal; }
++static void hook_thread_set_pending_call_override(void* ctx, bool value) { (void)ctx; (void)value; }
++static dtape_thread_t* hook_thread_lookup(int id, bool id_is_nsid, bool retain) { (void)id; (void)id_is_nsid; (void)retain; return NULL; }
++static dtape_thread_t* hook_thread_lookup_eternal(dtape_eternal_id_t eid, bool retain) { (void)eid; (void)retain; return NULL; }
++static dtape_thread_state_t hook_thread_get_state(void* ctx) { (void)ctx; return dtape_thread_state_running; }
++static int hook_thread_send_signal(void* ctx, int signal) { (void)ctx; (void)signal; UNEXPECTED("thread_send_signal"); return -1; }
++static void hook_context_dispose(void* ctx) { (void)ctx; }
++static dtape_eternal_id_t hook_eternal_id(void* ctx) { (void)ctx; return next_eternal_id++; }
++static void hook_void(void) {}
++static void hook_syscall_return(int code) { (void)code; UNEXPECTED("current_thread_syscall_return"); }
++static void hook_set_bsd_retval(uint32_t value) { (void)value; }
++static bool hook_task_read_memory(void* ctx, uintptr_t address, void* buffer, size_t length) { (void)ctx; (void)address; (void)buffer; (void)length; UNEXPECTED("task_read_memory"); return false; }
++static bool hook_task_write_memory(void* ctx, uintptr_t address, const void* buffer, size_t length) { (void)ctx; (void)address; (void)buffer; (void)length; UNEXPECTED("task_write_memory"); return false; }
++static dtape_task_t* hook_task_lookup(int id, bool id_is_nsid, bool retain) { (void)id; (void)id_is_nsid; (void)retain; return NULL; }
++static dtape_task_t* hook_task_lookup_eternal(dtape_eternal_id_t eid, bool retain) { (void)eid; (void)retain; return NULL; }
++static bool hook_task_get_memory_info(void* ctx, dtape_memory_info_t* info) { (void)ctx; (void)info; return false; }
++static bool hook_task_get_memory_region_info(void* ctx, uintptr_t address, dtape_memory_region_info_t* info) { (void)ctx; (void)address; (void)info; return false; }
++static uintptr_t hook_task_allocate_pages(void* ctx, size_t count, int protection, uintptr_t hint, dtape_memory_flags_t flags) { (void)ctx; (void)count; (void)protection; (void)hint; (void)flags; UNEXPECTED("task_allocate_pages"); return 0; }
++static int hook_task_free_pages(void* ctx, uintptr_t address, size_t count) { (void)ctx; (void)address; (void)count; UNEXPECTED("task_free_pages"); return -1; }
++static uintptr_t hook_task_map_file(void* ctx, int fd, size_t count, int protection, uintptr_t hint, size_t offset, dtape_memory_flags_t flags) { (void)ctx; (void)fd; (void)count; (void)protection; (void)hint; (void)offset; (void)flags; UNEXPECTED("task_map_file"); return 0; }
++static uintptr_t hook_task_get_next_region(void* ctx, uintptr_t address) { (void)ctx; (void)address; return 0; }
++static bool hook_task_change_protection(void* ctx, uintptr_t address, size_t count, int protection) { (void)ctx; (void)address; (void)count; (void)protection; UNEXPECTED("task_change_protection"); return false; }
++static bool hook_task_sync_memory(void* ctx, uintptr_t address, size_t size, int flags) { (void)ctx; (void)address; (void)size; (void)flags; UNEXPECTED("task_sync_memory"); return false; }
++static bool hook_task_port_allowed(void* caller, void* target, dtape_task_port_flavor_t flavor) { (void)caller; (void)target; (void)flavor; return true; }
++
++static const dtape_hooks_t hooks = {
++	.current_task = hook_current_task,
++	.current_thread = hook_current_thread,
++	.timer_arm = hook_timer_arm,
++	.log = hook_log,
++	.log_enabled = hook_log_enabled,
++	.get_load_info = hook_get_load_info,
++	.thread_suspend = hook_thread_suspend,
++	.thread_resume = hook_thread_resume,
++	.thread_terminate = hook_thread_terminate,
++	.thread_create_kernel = hook_thread_create_kernel,
++	.thread_setup = hook_thread_setup,
++	.thread_set_pending_signal = hook_thread_set_pending_signal,
++	.thread_set_pending_call_override = hook_thread_set_pending_call_override,
++	.thread_lookup = hook_thread_lookup,
++	.thread_lookup_eternal = hook_thread_lookup_eternal,
++	.thread_get_state = hook_thread_get_state,
++	.thread_send_signal = hook_thread_send_signal,
++	.thread_context_dispose = hook_context_dispose,
++	.thread_eternal_id = hook_eternal_id,
++	.current_thread_interrupt_disable = hook_void,
++	.current_thread_interrupt_enable = hook_void,
++	.current_thread_syscall_return = hook_syscall_return,
++	.current_thread_set_bsd_retval = hook_set_bsd_retval,
++	.task_read_memory = hook_task_read_memory,
++	.task_write_memory = hook_task_write_memory,
++	.task_lookup = hook_task_lookup,
++	.task_lookup_eternal = hook_task_lookup_eternal,
++	.task_get_memory_info = hook_task_get_memory_info,
++	.task_get_memory_region_info = hook_task_get_memory_region_info,
++	.task_allocate_pages = hook_task_allocate_pages,
++	.task_free_pages = hook_task_free_pages,
++	.task_map_file = hook_task_map_file,
++	.task_get_next_region = hook_task_get_next_region,
++	.task_change_protection = hook_task_change_protection,
++	.task_sync_memory = hook_task_sync_memory,
++	.task_context_dispose = hook_context_dispose,
++	.task_eternal_id = hook_eternal_id,
++	.task_port_allowed = hook_task_port_allowed,
++};
++
++// -- processes ----------------------------------------------------------------
++
++typedef struct {
++	int pid;
++	int context;
++	dtape_task_t* task;
++	dtape_thread_t* thread;
++} process_t;
++
++static void process_create(process_t* process, int pid) {
++	process->pid = pid;
++#if __x86_64__
++	process->task = dtape_task_create(NULL, (uint32_t)pid, &process->context, dserver_rpc_architecture_x86_64);
++#else
++	process->task = dtape_task_create(NULL, (uint32_t)pid, &process->context, dserver_rpc_architecture_arm64);
++#endif
++	CHECK(process->task != NULL);
++	process->thread = dtape_thread_create(process->task, (uint64_t)pid, &process->context);
++	CHECK(process->thread != NULL);
++}
++
++static void become(const process_t* process) {
++	current_task_ptr = process->task;
++	current_thread_ptr = process->thread;
++}
++
++
++static void harness_boot(void) {
++	dtape_init(&hooks);
++}
++
++// call after creating the tasks: from here on, warnings are shown
++static void harness_ready(void) {
++	initialized = true;
++}
++
++#endif // DTAPE_TEST_HARNESS_H
+diff --git a/tests/host/host_task_policy_test.c b/tests/host/host_task_policy_test.c
+new file mode 100644
+--- /dev/null
++++ b/tests/host/host_task_policy_test.c
+@@ -0,0 +1,199 @@
++// In-process test of host_info(), host_statistics(), host_statistics64() and
++// task_policy_get(): every flavor XNU supports gives XNU's result, and no
++// guest-chosen flavor can abort the server (each used to reach
++// dtape_stub_unsafe() for some flavors).
++
++#include "dtape_test_harness.h"
++#include <darlingserver/duct-tape/task.h>
++
++#include <kern/host.h>
++#include <kern/task.h>
++#include <mach/host_info.h>
++#include <mach/processor_info.h>
++#include <mach/task_info.h>
++#include <mach/task_policy.h>
++
++kern_return_t host_info(host_t host, host_flavor_t flavor, host_info_t info, mach_msg_type_number_t* count);
++kern_return_t host_statistics(host_t host, host_flavor_t flavor, host_info_t info, mach_msg_type_number_t* count);
++kern_return_t host_statistics64(host_t host, host_flavor_t flavor, host_info64_t info, mach_msg_type_number_t* count);
++kern_return_t task_policy_get(task_t task, task_policy_flavor_t flavor, task_policy_t info, mach_msg_type_number_t* count, boolean_t* get_default);
++
++static natural_t buffer[1024];
++
++static void test_host_info(void) {
++	mach_msg_type_number_t count;
++
++	count = HOST_SCHED_INFO_COUNT;
++	CHECK_KR(host_info(host_self(), HOST_SCHED_INFO, (host_info_t)buffer, &count), KERN_SUCCESS);
++	CHECK(count == HOST_SCHED_INFO_COUNT);
++	CHECK(((host_sched_info_t)buffer)->min_quantum == 10 && ((host_sched_info_t)buffer)->min_timeout == 10);
++	count = HOST_SCHED_INFO_COUNT - 1;
++	CHECK_KR(host_info(host_self(), HOST_SCHED_INFO, (host_info_t)buffer, &count), KERN_FAILURE);
++
++	// XNU: "Fail until ledgers are implemented"
++	count = HOST_RESOURCE_SIZES_COUNT;
++	CHECK_KR(host_info(host_self(), HOST_RESOURCE_SIZES, (host_info_t)buffer, &count), KERN_INVALID_ARGUMENT);
++	count = HOST_RESOURCE_SIZES_COUNT - 1;
++	CHECK_KR(host_info(host_self(), HOST_RESOURCE_SIZES, (host_info_t)buffer, &count), KERN_FAILURE);
++
++	buffer[0] = 7;
++	count = HOST_CAN_HAS_DEBUGGER_COUNT;
++	CHECK_KR(host_info(host_self(), HOST_CAN_HAS_DEBUGGER, (host_info_t)buffer, &count), KERN_SUCCESS);
++	CHECK(count == HOST_CAN_HAS_DEBUGGER_COUNT && ((host_can_has_debugger_info_t)buffer)->can_has_debugger == 0);
++
++	for (size_t i = 0; i < HOST_VM_PURGABLE_COUNT; ++i) {
++		buffer[i] = 0xffffffff;
++	}
++	count = HOST_VM_PURGABLE_COUNT;
++	CHECK_KR(host_info(host_self(), HOST_VM_PURGABLE, (host_info_t)buffer, &count), KERN_SUCCESS);
++	CHECK(count == HOST_VM_PURGABLE_COUNT);
++	for (size_t i = 0; i < HOST_VM_PURGABLE_COUNT; ++i) {
++		CHECK(buffer[i] == 0);
++	}
++	count = HOST_VM_PURGABLE_COUNT - 1;
++	CHECK_KR(host_info(host_self(), HOST_VM_PURGABLE, (host_info_t)buffer, &count), KERN_FAILURE);
++
++	// the flavors that already worked still do
++	count = HOST_BASIC_INFO_COUNT;
++	CHECK_KR(host_info(host_self(), HOST_BASIC_INFO, (host_info_t)buffer, &count), KERN_SUCCESS);
++	CHECK(((host_basic_info_t)buffer)->avail_cpus > 0);
++
++	// unknown flavors are rejected, not fatal
++	for (int flavor = 13; flavor < 64; ++flavor) {
++		count = 1024;
++		CHECK_KR(host_info(host_self(), flavor, (host_info_t)buffer, &count), KERN_INVALID_ARGUMENT);
++	}
++	count = 1024;
++	CHECK_KR(host_info(HOST_NULL, HOST_BASIC_INFO, (host_info_t)buffer, &count), KERN_INVALID_ARGUMENT);
++}
++
++static void test_host_statistics(void) {
++	mach_msg_type_number_t count;
++
++	count = HOST_LOAD_INFO_COUNT;
++	CHECK_KR(host_statistics(host_self(), HOST_LOAD_INFO, (host_info_t)buffer, &count), KERN_SUCCESS);
++	CHECK(count == HOST_LOAD_INFO_COUNT);
++	host_load_info_t load = (host_load_info_t)buffer;
++	for (int i = 0; i < 3; ++i) {
++		CHECK(load->avenrun[i] >= 0 && load->mach_factor[i] >= 0);
++	}
++	count = HOST_LOAD_INFO_COUNT - 1;
++	CHECK_KR(host_statistics(host_self(), HOST_LOAD_INFO, (host_info_t)buffer, &count), KERN_FAILURE);
++
++	// CPU ticks: present, and never going backwards
++	natural_t first[CPU_STATE_MAX];
++	uint64_t first_total = 0, second_total = 0;
++	count = HOST_CPU_LOAD_INFO_COUNT;
++	CHECK_KR(host_statistics(host_self(), HOST_CPU_LOAD_INFO, (host_info_t)buffer, &count), KERN_SUCCESS);
++	CHECK(count == HOST_CPU_LOAD_INFO_COUNT);
++	for (int state = 0; state < CPU_STATE_MAX; ++state) {
++		first[state] = ((host_cpu_load_info_t)buffer)->cpu_ticks[state];
++		first_total += first[state];
++	}
++	CHECK(first_total > 0);
++	count = HOST_CPU_LOAD_INFO_COUNT;
++	CHECK_KR(host_statistics64(host_self(), HOST_CPU_LOAD_INFO, (host_info64_t)buffer, &count), KERN_SUCCESS);
++	for (int state = 0; state < CPU_STATE_MAX; ++state) {
++		CHECK(((host_cpu_load_info_t)buffer)->cpu_ticks[state] >= first[state]);
++		second_total += ((host_cpu_load_info_t)buffer)->cpu_ticks[state];
++	}
++	CHECK(second_total >= first_total);
++
++	count = TASK_POWER_INFO_V2_COUNT;
++	CHECK_KR(host_statistics(host_self(), HOST_EXPIRED_TASK_INFO, (host_info_t)buffer, &count), KERN_SUCCESS);
++	CHECK(count == TASK_POWER_INFO_V2_COUNT);
++	count = TASK_POWER_INFO_COUNT;
++	CHECK_KR(host_statistics(host_self(), HOST_EXPIRED_TASK_INFO, (host_info_t)buffer, &count), KERN_SUCCESS);
++	CHECK(count == TASK_POWER_INFO_COUNT);
++	count = TASK_POWER_INFO_COUNT - 1;
++	CHECK_KR(host_statistics(host_self(), HOST_EXPIRED_TASK_INFO, (host_info_t)buffer, &count), KERN_FAILURE);
++
++	count = HOST_VM_INFO_COUNT;
++	CHECK_KR(host_statistics(host_self(), HOST_VM_INFO, (host_info_t)buffer, &count), KERN_SUCCESS);
++	count = HOST_VM_INFO64_COUNT;
++	CHECK_KR(host_statistics64(host_self(), HOST_VM_INFO64, (host_info64_t)buffer, &count), KERN_SUCCESS);
++
++	// HOST_VM_INFO64 is a host_statistics64() flavor only, as in XNU
++	count = HOST_VM_INFO64_COUNT;
++	CHECK_KR(host_statistics(host_self(), HOST_VM_INFO64, (host_info_t)buffer, &count), KERN_INVALID_ARGUMENT);
++
++	// unknown flavors are rejected, not fatal, through both entry points
++	const int unknown[] = { 0, 7, 8, 9, 10, 11, 99, -1 };
++	for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); ++i) {
++		count = 1024;
++		CHECK_KR(host_statistics(host_self(), unknown[i], (host_info_t)buffer, &count), KERN_INVALID_ARGUMENT);
++		count = 1024;
++		CHECK_KR(host_statistics64(host_self(), unknown[i], (host_info64_t)buffer, &count), KERN_INVALID_ARGUMENT);
++	}
++	count = 1024;
++	CHECK_KR(host_statistics(HOST_NULL, HOST_LOAD_INFO, (host_info_t)buffer, &count), KERN_INVALID_HOST);
++}
++
++static void test_task_policy_get(process_t* a) {
++	task_t task = &a->task->xnu_task;
++	mach_msg_type_number_t count;
++	boolean_t get_default;
++
++	for (int use_default = 0; use_default <= 1; ++use_default) {
++		get_default = use_default;
++		count = TASK_CATEGORY_POLICY_COUNT;
++		buffer[0] = 77;
++		CHECK_KR(task_policy_get(task, TASK_CATEGORY_POLICY, (task_policy_t)buffer, &count, &get_default), KERN_SUCCESS);
++		CHECK(((task_category_policy_t)buffer)->role == TASK_UNSPECIFIED);
++
++		const task_policy_flavor_t qos_flavors[] = { TASK_BASE_QOS_POLICY, TASK_OVERRIDE_QOS_POLICY };
++		for (size_t i = 0; i < 2; ++i) {
++			count = TASK_QOS_POLICY_COUNT;
++			buffer[0] = buffer[1] = 77;
++			CHECK_KR(task_policy_get(task, qos_flavors[i], (task_policy_t)buffer, &count, &get_default), KERN_SUCCESS);
++			CHECK(((task_qos_policy_t)buffer)->task_latency_qos_tier == LATENCY_QOS_TIER_UNSPECIFIED);
++			CHECK(((task_qos_policy_t)buffer)->task_throughput_qos_tier == THROUGHPUT_QOS_TIER_UNSPECIFIED);
++		}
++
++		count = TASK_SUPPRESSION_POLICY_COUNT;
++		CHECK_KR(task_policy_get(task, TASK_SUPPRESSION_POLICY, (task_policy_t)buffer, &count, &get_default), KERN_SUCCESS);
++		CHECK(((task_suppression_policy_t)buffer)->active == 0);
++		CHECK(((task_suppression_policy_t)buffer)->timer_throttle == LATENCY_QOS_TIER_UNSPECIFIED);
++	}
++
++	// too small a buffer, and the kernel task or no task
++	get_default = FALSE;
++	count = TASK_CATEGORY_POLICY_COUNT - 1;
++	CHECK_KR(task_policy_get(task, TASK_CATEGORY_POLICY, (task_policy_t)buffer, &count, &get_default), KERN_INVALID_ARGUMENT);
++	count = TASK_QOS_POLICY_COUNT - 1;
++	CHECK_KR(task_policy_get(task, TASK_BASE_QOS_POLICY, (task_policy_t)buffer, &count, &get_default), KERN_INVALID_ARGUMENT);
++	count = TASK_CATEGORY_POLICY_COUNT;
++	CHECK_KR(task_policy_get(TASK_NULL, TASK_CATEGORY_POLICY, (task_policy_t)buffer, &count, &get_default), KERN_INVALID_ARGUMENT);
++	CHECK_KR(task_policy_get(kernel_task, TASK_CATEGORY_POLICY, (task_policy_t)buffer, &count, &get_default), KERN_INVALID_ARGUMENT);
++
++	// TASK_POLICY_STATE is for root only
++	count = TASK_POLICY_STATE_COUNT;
++	a->task->xnu_task.sec_token.val[0] = 501;
++	CHECK_KR(task_policy_get(task, TASK_POLICY_STATE, (task_policy_t)buffer, &count, &get_default), KERN_PROTECTION_FAILURE);
++	a->task->xnu_task.sec_token.val[0] = 0;
++	CHECK_KR(task_policy_get(task, TASK_POLICY_STATE, (task_policy_t)buffer, &count, &get_default), KERN_SUCCESS);
++	CHECK(((task_policy_state_t)buffer)->requested == 0 && ((task_policy_state_t)buffer)->effective == 0);
++
++	// unknown flavors are rejected, not fatal
++	const int unknown[] = { 0, 2, 5, 6, 7, 10, 11, 12, 13, 99, -1 }; // 10 and 11 can only be set
++	for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); ++i) {
++		count = 64;
++		CHECK_KR(task_policy_get(task, unknown[i], (task_policy_t)buffer, &count, &get_default), KERN_INVALID_ARGUMENT);
++	}
++}
++
++int main(void) {
++	process_t a;
++
++	harness_boot();
++	process_create(&a, 100);
++	harness_ready();
++	become(&a);
++
++	test_host_info();
++	test_host_statistics();
++	test_task_policy_get(&a);
++
++	printf("PASS: host info, host statistics and task policy queries (%u checks)\n", checks);
++	return 0;
++}
+diff --git a/tests/host/voucher_attr_test.c b/tests/host/voucher_attr_test.c
+--- a/tests/host/voucher_attr_test.c
++++ b/tests/host/voucher_attr_test.c
+@@ -6,8 +6,7 @@
+ // send/receive voucher processing that every Mach message with a voucher
+ // goes through.
+ 
+-#include <darlingserver/duct-tape.h>
+-#include <darlingserver/duct-tape/hooks.h>
++#include "dtape_test_harness.h"
+ 
+ #include <kern/host.h>
+ #include <kern/task.h>
+@@ -18,152 +17,12 @@
+ #include <bank/bank_types.h>
+ #include <voucher/ipc_pthread_priority_types.h>
+ 
+-int printf(const char* format, ...);
+-void exit(int status);
+-
+ kern_return_t host_create_mach_voucher(host_t host, mach_voucher_attr_raw_recipe_array_t recipes, mach_voucher_attr_raw_recipe_size_t recipe_size, ipc_voucher_t* new_voucher);
+ kern_return_t mach_voucher_extract_attr_content(ipc_voucher_t voucher, mach_voucher_attr_key_t key, mach_voucher_attr_content_t content, mach_voucher_attr_content_size_t* in_out_size);
+ kern_return_t mach_voucher_attr_command(ipc_voucher_t voucher, mach_voucher_attr_key_t key, mach_voucher_attr_command_t command, mach_voucher_attr_content_t in_content, mach_voucher_attr_content_size_t in_content_size, mach_voucher_attr_content_t out_content, mach_voucher_attr_content_size_t* out_content_size);
+ void ipc_voucher_send_preprocessing(ipc_kmsg_t kmsg);
+ void ipc_voucher_receive_postprocessing(ipc_kmsg_t kmsg, mach_msg_option_t option);
+ 
+-static unsigned checks;
+-
+-#define CHECK(cond) do { \
+-	++checks; \
+-	if (!(cond)) { \
+-		printf("FAIL line %d: %s\n", __LINE__, #cond); \
+-		exit(1); \
+-	} \
+-} while (0)
+-
+-#define CHECK_KR(expr, expected) do { \
+-	kern_return_t _kr = (expr); \
+-	++checks; \
+-	if (_kr != (expected)) { \
+-		printf("FAIL line %d: %s returned %d, expected %d\n", __LINE__, #expr, _kr, (expected)); \
+-		exit(1); \
+-	} \
+-} while (0)
+-
+-// -- hooks ------------------------------------------------------------------
+-
+-static dtape_task_t* current_task_ptr;
+-static dtape_thread_t* current_thread_ptr;
+-static dtape_eternal_id_t next_eternal_id = 1;
+-// setup (dtape_init() and task creation) runs without a current thread and warns about its
+-// locks, as darlingserver's own startup does; anything logged after setup is shown
+-static bool initialized;
+-
+-#define UNEXPECTED(name) do { printf("FAIL: unexpected hook %s\n", name); exit(2); } while (0)
+-
+-static dtape_task_t* hook_current_task(void) { return current_task_ptr; }
+-static dtape_thread_t* hook_current_thread(void) { return current_thread_ptr; }
+-static void hook_timer_arm(uint64_t absolute_ns, bool override) { (void)absolute_ns; (void)override; }
+-static void hook_log(dtape_log_level_t level, const char* message) {
+-	if (level >= dtape_log_level_error || (initialized && level >= dtape_log_level_warning)) {
+-		printf("[dtape %d] %s\n", (int)level, message);
+-	}
+-}
+-static bool hook_log_enabled(dtape_log_level_t level) { return level >= dtape_log_level_warning; }
+-static void hook_get_load_info(dtape_load_info_t* info) { __builtin_memset(info, 0, sizeof(*info)); }
+-static void hook_thread_suspend(void* ctx, dtape_thread_continuation_callback_f cb, void* cb_ctx, libsimple_lock_t* unlock_me) { (void)ctx; (void)cb; (void)cb_ctx; (void)unlock_me; UNEXPECTED("thread_suspend"); }
+-static void hook_thread_resume(void* ctx) { (void)ctx; }
+-static void hook_thread_terminate(void* ctx) { (void)ctx; UNEXPECTED("thread_terminate"); }
+-static dtape_thread_t* hook_thread_create_kernel(void) { UNEXPECTED("thread_create_kernel"); return NULL; }
+-static void hook_thread_setup(void* ctx, dtape_thread_continuation_callback_f cb, void* cb_ctx) { (void)ctx; (void)cb; (void)cb_ctx; UNEXPECTED("thread_setup"); }
+-static void hook_thread_set_pending_signal(void* ctx, int signal) { (void)ctx; (void)signal; }
+-static void hook_thread_set_pending_call_override(void* ctx, bool value) { (void)ctx; (void)value; }
+-static dtape_thread_t* hook_thread_lookup(int id, bool id_is_nsid, bool retain) { (void)id; (void)id_is_nsid; (void)retain; return NULL; }
+-static dtape_thread_t* hook_thread_lookup_eternal(dtape_eternal_id_t eid, bool retain) { (void)eid; (void)retain; return NULL; }
+-static dtape_thread_state_t hook_thread_get_state(void* ctx) { (void)ctx; return dtape_thread_state_running; }
+-static int hook_thread_send_signal(void* ctx, int signal) { (void)ctx; (void)signal; UNEXPECTED("thread_send_signal"); return -1; }
+-static void hook_context_dispose(void* ctx) { (void)ctx; }
+-static dtape_eternal_id_t hook_eternal_id(void* ctx) { (void)ctx; return next_eternal_id++; }
+-static void hook_void(void) {}
+-static void hook_syscall_return(int code) { (void)code; UNEXPECTED("current_thread_syscall_return"); }
+-static void hook_set_bsd_retval(uint32_t value) { (void)value; }
+-static bool hook_task_read_memory(void* ctx, uintptr_t address, void* buffer, size_t length) { (void)ctx; (void)address; (void)buffer; (void)length; UNEXPECTED("task_read_memory"); return false; }
+-static bool hook_task_write_memory(void* ctx, uintptr_t address, const void* buffer, size_t length) { (void)ctx; (void)address; (void)buffer; (void)length; UNEXPECTED("task_write_memory"); return false; }
+-static dtape_task_t* hook_task_lookup(int id, bool id_is_nsid, bool retain) { (void)id; (void)id_is_nsid; (void)retain; return NULL; }
+-static dtape_task_t* hook_task_lookup_eternal(dtape_eternal_id_t eid, bool retain) { (void)eid; (void)retain; return NULL; }
+-static bool hook_task_get_memory_info(void* ctx, dtape_memory_info_t* info) { (void)ctx; (void)info; return false; }
+-static bool hook_task_get_memory_region_info(void* ctx, uintptr_t address, dtape_memory_region_info_t* info) { (void)ctx; (void)address; (void)info; return false; }
+-static uintptr_t hook_task_allocate_pages(void* ctx, size_t count, int protection, uintptr_t hint, dtape_memory_flags_t flags) { (void)ctx; (void)count; (void)protection; (void)hint; (void)flags; UNEXPECTED("task_allocate_pages"); return 0; }
+-static int hook_task_free_pages(void* ctx, uintptr_t address, size_t count) { (void)ctx; (void)address; (void)count; UNEXPECTED("task_free_pages"); return -1; }
+-static uintptr_t hook_task_map_file(void* ctx, int fd, size_t count, int protection, uintptr_t hint, size_t offset, dtape_memory_flags_t flags) { (void)ctx; (void)fd; (void)count; (void)protection; (void)hint; (void)offset; (void)flags; UNEXPECTED("task_map_file"); return 0; }
+-static uintptr_t hook_task_get_next_region(void* ctx, uintptr_t address) { (void)ctx; (void)address; return 0; }
+-static bool hook_task_change_protection(void* ctx, uintptr_t address, size_t count, int protection) { (void)ctx; (void)address; (void)count; (void)protection; UNEXPECTED("task_change_protection"); return false; }
+-static bool hook_task_sync_memory(void* ctx, uintptr_t address, size_t size, int flags) { (void)ctx; (void)address; (void)size; (void)flags; UNEXPECTED("task_sync_memory"); return false; }
+-static bool hook_task_port_allowed(void* caller, void* target, dtape_task_port_flavor_t flavor) { (void)caller; (void)target; (void)flavor; return true; }
+-
+-static const dtape_hooks_t hooks = {
+-	.current_task = hook_current_task,
+-	.current_thread = hook_current_thread,
+-	.timer_arm = hook_timer_arm,
+-	.log = hook_log,
+-	.log_enabled = hook_log_enabled,
+-	.get_load_info = hook_get_load_info,
+-	.thread_suspend = hook_thread_suspend,
+-	.thread_resume = hook_thread_resume,
+-	.thread_terminate = hook_thread_terminate,
+-	.thread_create_kernel = hook_thread_create_kernel,
+-	.thread_setup = hook_thread_setup,
+-	.thread_set_pending_signal = hook_thread_set_pending_signal,
+-	.thread_set_pending_call_override = hook_thread_set_pending_call_override,
+-	.thread_lookup = hook_thread_lookup,
+-	.thread_lookup_eternal = hook_thread_lookup_eternal,
+-	.thread_get_state = hook_thread_get_state,
+-	.thread_send_signal = hook_thread_send_signal,
+-	.thread_context_dispose = hook_context_dispose,
+-	.thread_eternal_id = hook_eternal_id,
+-	.current_thread_interrupt_disable = hook_void,
+-	.current_thread_interrupt_enable = hook_void,
+-	.current_thread_syscall_return = hook_syscall_return,
+-	.current_thread_set_bsd_retval = hook_set_bsd_retval,
+-	.task_read_memory = hook_task_read_memory,
+-	.task_write_memory = hook_task_write_memory,
+-	.task_lookup = hook_task_lookup,
+-	.task_lookup_eternal = hook_task_lookup_eternal,
+-	.task_get_memory_info = hook_task_get_memory_info,
+-	.task_get_memory_region_info = hook_task_get_memory_region_info,
+-	.task_allocate_pages = hook_task_allocate_pages,
+-	.task_free_pages = hook_task_free_pages,
+-	.task_map_file = hook_task_map_file,
+-	.task_get_next_region = hook_task_get_next_region,
+-	.task_change_protection = hook_task_change_protection,
+-	.task_sync_memory = hook_task_sync_memory,
+-	.task_context_dispose = hook_context_dispose,
+-	.task_eternal_id = hook_eternal_id,
+-	.task_port_allowed = hook_task_port_allowed,
+-};
+-
+-// -- processes ----------------------------------------------------------------
+-
+-typedef struct {
+-	int pid;
+-	int context;
+-	dtape_task_t* task;
+-	dtape_thread_t* thread;
+-} process_t;
+-
+-static void process_create(process_t* process, int pid) {
+-	process->pid = pid;
+-#if __x86_64__
+-	process->task = dtape_task_create(NULL, (uint32_t)pid, &process->context, dserver_rpc_architecture_x86_64);
+-#else
+-	process->task = dtape_task_create(NULL, (uint32_t)pid, &process->context, dserver_rpc_architecture_arm64);
+-#endif
+-	CHECK(process->task != NULL);
+-	process->thread = dtape_thread_create(process->task, (uint64_t)pid, &process->context);
+-	CHECK(process->thread != NULL);
+-}
+-
+-static void become(const process_t* process) {
+-	current_task_ptr = process->task;
+-	current_thread_ptr = process->thread;
+-}
+-
+ // -- helpers ------------------------------------------------------------------
+ 
+ static kern_return_t create_from_recipe(mach_voucher_attr_key_t key, mach_voucher_attr_recipe_command_t command, const void* content, uint32_t content_size, ipc_voucher_t* voucher) {
+@@ -381,11 +240,11 @@ static void test_user_data(process_t* a) {
+ int main(void) {
+ 	process_t a, b, c;
+ 
+-	dtape_init(&hooks);
++	harness_boot();
+ 	process_create(&a, 100);
+ 	process_create(&b, 200);
+ 	process_create(&c, 300);
+-	initialized = true;
++	harness_ready();
+ 
+ 	test_bank(&a, &b, &c);
+ 	test_pthread_priority(&a);

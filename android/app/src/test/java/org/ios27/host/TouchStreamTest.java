@@ -110,9 +110,9 @@ public final class TouchStreamTest {
             send(rig.stream, TouchStream.Phase.UP, .9999f);
             peer.allowConnect.countDown(); rig.drained();
             List<String> commands = peer.commands();
-            check(commands.size() == 4, "move burst coalesced without losing press/release");
-            check(commands.get(1).equals("touch down 0.100000 0.750000 bottom\n"), "press position and edge retained");
-            check(commands.get(2).equals("touch move 0.999900 0.750000 bottom\n"), "most recent move retained");
+            check(commands.size() == 5, "move burst coalesced without losing press/release");
+            check(commands.get(2).equals("touch down 0.100000 0.750000 bottom\n"), "press position and edge retained");
+            check(commands.get(3).equals("touch move 0.999900 0.750000 bottom\n"), "most recent move retained");
             balanced(commands);
             check(rig.errors.get() == 0, "slow peer did not fail");
         }
@@ -131,7 +131,7 @@ public final class TouchStreamTest {
             peer.allowConnect.countDown(); rig.drained();
             List<String> commands = peer.commands();
             check(commands.size() <= TouchStream.MAX_PENDING + 4, "overflow has bounded backlog");
-            check(commands.get(2).equals("touch up 0.100000 0.750000 bottom\n"), "overflow reset releases at the last delivered position");
+            check(commands.get(3).equals("touch up 0.100000 0.750000 bottom\n"), "overflow reset releases at the last delivered position");
             balanced(commands);
             check(rig.errors.get() == 0, "overflow did not break connection");
         }
@@ -160,7 +160,7 @@ public final class TouchStreamTest {
             await(old.closed); rig.drained();
             check(old.closeCount.get() == 1, "deadline interrupts stalled release once");
             check(!next.closing.get(), "old close deadline cannot close new connection");
-            check(next.commands().get(1).contains("down 0.800000"), "new session delivers new press");
+            check(next.commands().get(2).contains("down 0.800000"), "new session delivers new press");
             balanced(next.commands());
             check(rig.errors.get() == 0, "retiring session does not report into new session");
         }
@@ -174,7 +174,7 @@ public final class TouchStreamTest {
             send(rig.stream, TouchStream.Phase.DOWN, .7f); send(rig.stream, TouchStream.Phase.UP, .8f);
             await(old.closed); rig.drained();
             check(old.commands().isEmpty(), "retired connect cannot replay stale press");
-            check(next.commands().get(1).contains("down 0.700000"), "restart proceeds after canceled connect");
+            check(next.commands().get(2).contains("down 0.700000"), "restart proceeds after canceled connect");
             balanced(next.commands());
             check(rig.errors.get() == 0, "canceled connect produces no stale warning");
         }
@@ -188,7 +188,7 @@ public final class TouchStreamTest {
             check(first.closeCount.get() == 1, "failed socket closed");
             send(rig.stream, TouchStream.Phase.MOVE, .5f); send(rig.stream, TouchStream.Phase.UP, .6f); rig.drained();
             List<String> commands = second.commands();
-            check(commands.size() == 3 && commands.get(1).contains("down 0.500000"), "reconnect resets and re-establishes held touch");
+            check(commands.size() == 4 && commands.get(2).contains("down 0.500000"), "reconnect resets and re-establishes held touch");
             balanced(commands);
             check(rig.errors.get() == 1, "one failure report");
         }
@@ -202,7 +202,7 @@ public final class TouchStreamTest {
             send(rig.stream, TouchStream.Phase.MOVE, .2f); send(rig.stream, TouchStream.Phase.UP, .3f);
             first.allowConnect.countDown(); await(rig.error); rig.drained();
             send(rig.stream, TouchStream.Phase.DOWN, .8f); send(rig.stream, TouchStream.Phase.UP, .9f); rig.drained();
-            check(second.commands().size() == 3 && second.commands().get(1).contains("down 0.800000"), "failed-connect backlog is not replayed");
+            check(second.commands().size() == 4 && second.commands().get(2).contains("down 0.800000"), "failed-connect backlog is not replayed");
             balanced(second.commands());
         }
     }
@@ -223,11 +223,34 @@ public final class TouchStreamTest {
         }
     }
 
+    private static void pinch() throws Exception {
+        Peer peer = new Peer(true);
+        try (Rig rig = new Rig(peer)) {
+            rig.stream.start(); send(rig.stream, TouchStream.Phase.DOWN, .4f);
+            await(peer.connectEntered);
+            rig.stream.sendPair(TouchStream.Phase.DOWN, .4f, .5f, .6f, .5f);
+            rig.stream.sendPair(TouchStream.Phase.MOVE, .3f, .5f, .7f, .5f);
+            rig.stream.sendPair(TouchStream.Phase.MOVE, .2f, .5f, .8f, .5f);
+            send(rig.stream, TouchStream.Phase.UP, .4f);
+            peer.allowConnect.countDown(); rig.drained();
+            rig.stream.stop(); await(peer.closed);
+            List<String> commands = peer.commands();
+            check(commands.get(0).startsWith("touch2 up "), "stale pair reset on connect");
+            check(commands.subList(2, commands.size()).equals(List.of(
+                    "touch down 0.400000 0.750000 bottom\n", "touch up 0.400000 0.750000 bottom\n",
+                    "touch2 down 0.400000 0.500000 0.600000 0.500000\n",
+                    "touch2 move 0.200000 0.500000 0.800000 0.500000\n",
+                    "touch2 up 0.200000 0.500000 0.800000 0.500000\n")),
+                    "pinch replaces one finger, coalesces both coordinates and releases both on stop");
+            balanced(commands);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Locale old = Locale.getDefault();
         try {
             Locale.setDefault(Locale.GERMANY);
-            moveBurst(); gestureOverflow(); releaseOnStop(); stalledReleaseAndRestart();
+            moveBurst(); gestureOverflow(); pinch(); releaseOnStop(); stalledReleaseAndRestart();
             stopDuringConnect(); reconnectMidGesture(); failedConnectDropsBacklog(); idleAndDestroy();
         } finally { Locale.setDefault(old); }
         System.out.println("Native touch transport: " + checks + " assertions passed");

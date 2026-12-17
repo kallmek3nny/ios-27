@@ -1,0 +1,152 @@
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_kern.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_kern.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_kern.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_kern.c
+@@ -205,22 +205,41 @@
+ // kern.boottime twice for every CLOCK_MONOTONIC query, so keep the last
+ // btime and only go back to /proc/stat when the current offset has left
+ // the second that btime describes.
+-static bool boottime_cache_valid(unsigned long seconds)
++static bool clock_boottime_seconds(unsigned long* seconds)
+ {
+ 	struct timespec boot, real;
+ 
+-	if (seconds == 0)
+-		return false;
+ 	if (LINUX_SYSCALL(__NR_clock_gettime, LINUX_CLOCK_BOOTTIME, &boot) < 0)
+ 		return false;
+ 	if (LINUX_SYSCALL(__NR_clock_gettime, LINUX_CLOCK_REALTIME, &real) < 0)
+ 		return false;
+ 
+-	long long offset_ns = (long long)(real.tv_sec - boot.tv_sec) * 1000000000LL
+-		+ (real.tv_nsec - boot.tv_nsec);
+-	long long cached_ns = (long long)seconds * 1000000000LL;
+-
+-	return offset_ns >= cached_ns && offset_ns < cached_ns + 1000000000LL;
++	long long offset = (long long)real.tv_sec - boot.tv_sec - (real.tv_nsec < boot.tv_nsec);
++	if (offset <= 0)
++		return false;
++	*seconds = (unsigned long)offset;
++	return true;
++}
++
++int host_boottime_seconds(unsigned long* seconds)
++{
++	unsigned long clock_seconds;
++	bool have_clock = clock_boottime_seconds(&clock_seconds);
++	unsigned long cached = __atomic_load_n(&boottime_cache, __ATOMIC_RELAXED);
++	if (have_clock && cached == clock_seconds) {
++		*seconds = cached;
++		return 0;
++	}
++
++	int err = read_proc_boottime(seconds);
++	if (err < 0) {
++		// Android can restrict access to /proc/stat for the app UID.
++		if (!host_platform_is_android() || !have_clock)
++			return err;
++		*seconds = clock_seconds;
++	}
++	__atomic_store_n(&boottime_cache, *seconds, __ATOMIC_RELAXED);
++	return 0;
+ }
+ 
+ sysctl_handler(handle_boottime)
+@@ -235,14 +254,10 @@
+ 	if (*oldlen < sizeof(struct bsd_timeval))
+ 		return -EINVAL;
+ 
+-	unsigned long seconds = __atomic_load_n(&boottime_cache, __ATOMIC_RELAXED);
+-	if (!boottime_cache_valid(seconds))
+-	{
+-		int err = read_proc_boottime(&seconds);
+-		if (err < 0)
+-			return err;
+-		__atomic_store_n(&boottime_cache, seconds, __ATOMIC_RELAXED);
+-	}
++	unsigned long seconds;
++	int err = host_boottime_seconds(&seconds);
++	if (err < 0)
++		return err;
+ 
+ 	struct bsd_timeval* value = old;
+ 	value->tv_sec = seconds;
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/misc/sysctl_kern.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/misc/sysctl_kern.h
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/misc/sysctl_kern.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/misc/sysctl_kern.h
+@@ -4,6 +4,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/misc/sysctl.h>
+ 
+ extern const struct known_sysctl sysctls_kern[];
++int host_boottime_seconds(unsigned long* seconds);
+ 
+ struct linux_utsname* need_uname(void);
+ 
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_proc.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_proc.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_proc.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/misc/sysctl_proc.c
+@@ -1,4 +1,5 @@
+ #include <darling/emulation/xnu_syscall/bsd/helper/misc/sysctl_proc.h>
++#include <darling/emulation/xnu_syscall/bsd/helper/misc/sysctl_kern.h>
+ 
+ #include <sys/sysctl.h>
+ #include <sys/errno.h>
+@@ -13,7 +14,6 @@
+ #include <darling/emulation/common/simple.h>
+ #include <darling/emulation/conversion/dirent/getdirentries.h>
+ #include <darling/emulation/conversion/fcntl/open.h>
+-#include <darling/emulation/xnu_syscall/bsd/helper/misc/readline.h>
+ #include <darling/emulation/linux_premigration/elfcalls_wrapper.h>
+ #include <darling/emulation/xnu_syscall/bsd/helper/misc/host_platform.h>
+ 
+@@ -43,8 +43,9 @@
+ extern void* memcpy(void* dest, const void*, __SIZE_TYPE__);
+ extern int strncmp(const char* str1, const char* str2, __SIZE_TYPE__ num);
+ 
+-// glibc bits/confname.h
+-#define _SC_CLK_TCK 2
++// Native sysconf uses the host libc's selectors.
++#define GLIBC_SC_CLK_TCK 2
++#define BIONIC_SC_CLK_TCK 6
+ extern char *strncpy(char *dest, const char *src, __SIZE_TYPE__ n);
+ extern char *strrchr(const char *str, int ch);
+ 
+@@ -241,34 +242,14 @@
+ 
+ bool proc_start_time(uint64_t starttime, uint64_t* sec, uint64_t* usec)
+ {
+-	struct rdline_buffer rbuf;
+-	int statfd = sys_open_nocancel("/proc/stat", BSD_O_RDONLY, 0);
+-
+-	if (statfd < 0)
++	unsigned long btime;
++	if (host_boottime_seconds(&btime) < 0)
+ 		return false;
+ 
+-	_readline_init(&rbuf);
+-
+-	uint64_t btime;
+-	const char* line = NULL;
+-
+-	while ((line = _readline(statfd, &rbuf)) != NULL)
+-	{
+-		if (strncmp(line, "btime ", 6) == 0)
+-		{
+-			line += 6;
+-			btime = __simple_atoi(line, NULL);
+-			break;
+-		}
+-	}
+-
+-	close_internal(statfd);
+-
+-	// if we see `line == NULL`, we didn't break out early, so we didn't see "btime"
+-	if (line == NULL)
++	int tick_selector = host_platform_is_android() ? BIONIC_SC_CLK_TCK : GLIBC_SC_CLK_TCK;
++	long ticks_per_sec = native_sysconf(tick_selector);
++	if (ticks_per_sec <= 0)
+ 		return false;
+-
+-	long ticks_per_sec = native_sysconf(_SC_CLK_TCK);
+ 	*sec = btime + starttime / ticks_per_sec;
+ 	*usec = (starttime % ticks_per_sec) * 1000000 / ticks_per_sec;
+ 	return true;

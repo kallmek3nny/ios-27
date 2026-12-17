@@ -1,0 +1,249 @@
+--- a/src/conn.rs
++++ b/src/conn.rs
+@@ -164,10 +164,16 @@
+     proxy_keys: HashMap<u64, VramKey>,
+     buf_keys: HashMap<u64, (u64, u64, u64)>,
+     tex_buf: HashMap<u64, u64>,
++    /// Lazy VRAM promotion: eligible IOSurface render-target candidates are only promoted to
++    /// device-local VRAM when actually bound as a render-pass color/resolve attachment, so
++    /// CPU-drawn full-screen app IOSurfaces that backboardd only samples always stay mirror-synced.
++    vram_candidates: HashMap<u64, (TextureDescriptor, Option<VramKey>, u64)>,
++    vram_view_specs: HashMap<u64, (u64, PixelFormat, TextureType, std::ops::Range<u64>, std::ops::Range<u64>, Option<metal2vulkan::metal::TextureSwizzleChannels>)>,
+     written: std::cell::RefCell<std::collections::BTreeSet<u64>>,
+     written_bufs: std::cell::RefCell<std::collections::BTreeSet<u64>>,
+     touched_bufs: std::cell::RefCell<std::collections::BTreeSet<u64>>,
+     stats_seen: u32,
++    host_import_supported: bool,
+     /// x86Sim RAM 2: what each buffer/texture id is and roughly how many bytes of its own memory it holds
+     /// ([`Kind`]), for the `mtlvk stats:` line.
+     kinds: HashMap<u64, (Kind, u64)>,
+@@ -284,10 +290,12 @@
+         Ok(State { device, objs: HashMap::new(), skip_draws: std::cell::Cell::new(false), mirrors: HashMap::new(), helper, out, log: std::env::var_os("MTLVK_LOG").is_some(), lib_bytes: HashMap::new(), func_src: HashMap::new(),
+             vram_targets, proxies: HashMap::new(), proxy_views: HashMap::new(), shared_vram: HashMap::new(), proxy_keys: HashMap::new(), buf_keys: HashMap::new(),
+             tex_buf: HashMap::new(),
++            vram_candidates: HashMap::new(),
++            vram_view_specs: HashMap::new(),
+             written: Default::default(),
+             written_bufs: Default::default(),
+             touched_bufs: Default::default(),
+-            stats_seen: 0, kinds: HashMap::new() })
++            stats_seen: 0, host_import_supported: true, kinds: HashMap::new() })
+     }
+ 
+     /// x86Sim: note that a command writes texture `id` (a proxied one is copied back at the end of the command
+@@ -405,6 +413,8 @@
+                 self.proxy_views.remove(&id);
+                 self.buf_keys.remove(&id);
+                 self.tex_buf.remove(&id);
++                self.vram_candidates.remove(&id);
++                self.vram_view_specs.remove(&id);
+                 // x86Sim Speed 7: these were never dropped (a released library kept its bytes for good)
+                 self.lib_bytes.remove(&id);
+                 self.func_src.remove(&id);
+@@ -669,7 +679,7 @@
+         let map = Arc::new(Mapping { base: base.cast(), len: map_len });
+         // SAFETY: inside the mapping.
+         let ptr = unsafe { map.base.add(delta as usize) };
+-        if shared {
++        if shared && self.host_import_supported {
+             let keep = map.clone();
+             // SAFETY: the pages stay mapped (and writable) until the deallocator drops `keep`.
+             let r = unsafe {
+@@ -689,7 +699,10 @@
+                     self.kinds.insert(id, (Kind::BufImported, length));
+                     return Ok(false);
+                 }
+-                Err(e) => eprintln!("mtlvk: buffer {id:#x}: import refused ({e}); mirroring it"),
++                Err(e) => {
++                    self.host_import_supported = false;
++                    eprintln!("mtlvk: host-memory buffer import unsupported ({e}); mirroring shared buffers (not logged again)");
++                }
+             }
+         }
+         let b = self.device.new_buffer(length.max(1), shared_opts).map_err(err("new_buffer"))?;
+@@ -809,41 +822,85 @@
+             && desc.array_length == 1 && desc.width * desc.height >= *VRAM_MIN_PIXELS
+         {
+             let key = self.buf_keys.get(&buf).map(|k| (k.0, k.1, k.2 + offset, bpr, desc.width, desc.height, desc.pixel_format.as_raw() as u32));
+-            let vram = match key.and_then(|k| self.shared_vram.get(&k).cloned()) {
+-                Some(v) => Ok(v),
+-                None => {
+-                    let mut d2 = desc.clone();
+-                    d2.resource_options = ResourceOptions::from_raw(0x20).map_err(err("options"))?;   // Private
+-                    match self.device.new_texture(&d2) {
+-                        Ok(v) => {
+-                            let (w, h) = (desc.width, desc.height);
+-                            let r = self.helper_blit(|e| e.copy_from_texture_to_texture(&t, 0, 0, Origin::new(0, 0, 0), Size::new(w, h, 1), &v, 0, 0, Origin::new(0, 0, 0)));
+-                            r.map(|_| v)
+-                        }
+-                        Err(e) => Err(format!("{e}")),
+-                    }
+-                }
+-            };
+-            match vram {
+-                Ok(v) => {
+-                    if let Some(k) = key {
+-                        self.shared_vram.insert(k, v.clone());
+-                        self.proxy_keys.insert(id, k);
+-                    }
+-                    if self.log {
+-                        eprintln!("mtlvk: texture {id:#x}: drawn in VRAM, copied to the surface after each command buffer");
+-                    }
+-                    self.proxies.insert(id, t);
+-                    self.objs.insert(id, Obj::Tex(v));
+-                    self.kinds.insert(id, (Kind::TexProxy, 0));
+-                    return Ok(0);
+-                }
+-                Err(e) => eprintln!("mtlvk: texture {id:#x}: no VRAM proxy ({e}); drawing into the surface"),
+-            }
++            self.vram_candidates.insert(id, (desc, key, buf));
+         }
+         self.objs.insert(id, Obj::Tex(t));
+         self.kinds.insert(id, (Kind::TexOverBuf, 0));
+         Ok(0)
++    }
++
++    /// Promote a candidate IOSurface texture (or view of one) to device-local VRAM on its first
++    /// use as a render-pass attachment. Syncs the host mirror before initial blit so prior CPU
++    /// bytes are preserved.
++    fn promote_vram(&mut self, id: u64) {
++        if id == 0 {
++            return;
++        }
++        let root = self.vram_view_specs.get(&id).map(|s| s.0).unwrap_or(id);
++        let Some((desc, key, buf)) = self.vram_candidates.remove(&root) else {
++            return;
++        };
++        let Some(Obj::Tex(host)) = self.objs.get(&root) else {
++            return;
++        };
++        let host = host.clone();
++        if let Some(m) = self.mirrors.get(&buf) {
++            m.to_gpu();
++        }
++        let vram = match key.and_then(|k| self.shared_vram.get(&k).cloned()) {
++            Some(v) => Ok(v),
++            None => {
++                let mut d2 = desc.clone();
++                match ResourceOptions::from_raw(0x20) {
++                    Ok(opts) => {
++                        d2.resource_options = opts;
++                        match self.device.new_texture(&d2) {
++                            Ok(v) => {
++                                let (w, h) = (desc.width, desc.height);
++                                let r = self.helper_blit(|e| {
++                                    e.copy_from_texture_to_texture(&host, 0, 0, Origin::new(0, 0, 0), Size::new(w, h, 1), &v, 0, 0, Origin::new(0, 0, 0))
++                                });
++                                r.map(|_| v)
++                            }
++                            Err(e) => Err(format!("{e}")),
++                        }
++                    }
++                    Err(e) => Err(format!("{e}")),
++                }
++            }
++        };
++        match vram {
++            Ok(v) => {
++                if let Some(k) = key {
++                    self.shared_vram.insert(k, v.clone());
++                    self.proxy_keys.insert(root, k);
++                }
++                if self.log {
++                    eprintln!("mtlvk: texture {root:#x}: lazily promoted to VRAM render target");
++                }
++                self.proxies.insert(root, host);
++                self.objs.insert(root, Obj::Tex(v.clone()));
++                self.kinds.insert(root, (Kind::TexProxy, 0));
++                let child_ids: Vec<u64> = self
++                    .vram_view_specs
++                    .iter()
++                    .filter_map(|(&vid, spec)| if spec.0 == root { Some(vid) } else { None })
++                    .collect();
++                for vid in child_ids {
++                    if let Some((_, pf, tt, lvls, slcs, swz)) = self.vram_view_specs.remove(&vid) {
++                        let nv = match swz {
++                            Some(swz) => v.new_texture_view_with_swizzle(pf, tt, lvls, slcs, swz),
++                            None => v.new_texture_view_with_levels_slices(pf, tt, lvls, slcs),
++                        };
++                        if let Ok(nv) = nv {
++                            self.objs.insert(vid, Obj::Tex(nv));
++                            self.proxy_views.insert(vid, root);
++                        }
++                    }
++                }
++            }
++            Err(e) => eprintln!("mtlvk: texture {root:#x}: lazy VRAM promotion failed ({e}); keeping host texture"),
++        }
+     }
+ 
+     /// x86Sim: newTextureViewWithPixelFormat:[textureType:levels:slices:[swizzle:]]
+@@ -864,13 +921,21 @@
+         }
+         let pf = PixelFormat::try_from(pf).map_err(err("pixel format"))?;
+         let tt = TextureType::try_from(ttype).map_err(err("texture type"))?;
+-        let v = if has_swizzle != 0 {
++        let swz_opt = if has_swizzle != 0 {
+             let c = |b: u32| metal2vulkan::metal::TextureSwizzle::try_from((sw >> b) & 0xff).map_err(err("swizzle"));
+-            let swz = metal2vulkan::metal::TextureSwizzleChannels::new(c(0)?, c(8)?, c(16)?, c(24)?);
++            Some(metal2vulkan::metal::TextureSwizzleChannels::new(c(0)?, c(8)?, c(16)?, c(24)?))
++        } else {
++            None
++        };
++        let v = if let Some(swz) = swz_opt {
+             t.new_texture_view_with_swizzle(pf, tt, l0..l0 + ln, s0..s0 + sn, swz).map_err(err("new_texture_view_with_swizzle"))?
+         } else {
+             t.new_texture_view_with_levels_slices(pf, tt, l0..l0 + ln, s0..s0 + sn).map_err(err("new_texture_view_with_levels_slices"))?
+         };
++        let cand_root = self.vram_view_specs.get(&parent).map(|s| s.0).unwrap_or(parent);
++        if self.vram_candidates.contains_key(&cand_root) {
++            self.vram_view_specs.insert(id, (cand_root, pf, tt, l0..l0 + ln, s0..s0 + sn, swz_opt));
++        }
+         if self.log {
+             eprintln!("mtlvk: texture view {id:#x} of {parent:#x}: {pf:?} {tt:?} levels {l0}+{ln} slices {s0}+{sn}");
+         }
+@@ -1708,15 +1773,25 @@
+         Ok(())
+     }
+ 
+-    fn pass(&self, c: &mut Rd) -> Res<RenderPassDescriptor> {
++    fn pass(&mut self, c: &mut Rd) -> Res<RenderPassDescriptor> {
+         LAST_PASS_IDS.with(|v| v.borrow_mut().clear());
+         let mut pass = RenderPassDescriptor::new();
+         let mut resolves: Vec<(Option<Texture>, u64, u64)> = Vec::new();
+-        let mut att = |c: &mut Rd| -> Res<(Option<Texture>, u64, u64, u64, u64, u64, [f64; 4])> {
++        let read_att = |c: &mut Rd| -> (u64, u32, u32, u32, u32, u32, [f64; 4], u64, u32, u32) {
+             let t = c.u64();
+             let (level, slice, plane, load, store, _pad) = (c.u32(), c.u32(), c.u32(), c.u32(), c.u32(), c.u32());
+             let clear = [c.f64(), c.f64(), c.f64(), c.f64()];
+             let (rt, rl, rs) = (c.u64(), c.u32(), c.u32());
++            (t, level, slice, plane, load, store, clear, rt, rl, rs)
++        };
++        let raw_colors: Vec<_> = (0..MAX_COLOR).map(|_| read_att(c)).collect();
++        let raw_depth = read_att(c);
++        let raw_stencil = read_att(c);
++        for &(t, _, _, _, _, _, _, rt, _, _) in &raw_colors {
++            self.promote_vram(t);
++            self.promote_vram(rt);
++        }
++        let mut resolve_att = |(t, level, slice, plane, load, store, clear, rt, rl, rs): (u64, u32, u32, u32, u32, u32, [f64; 4], u64, u32, u32)| -> Res<(Option<Texture>, u64, u64, u64, u64, u64, [f64; 4])> {
+             if t != 0 {
+                 LAST_PASS_IDS.with(|v| v.borrow_mut().push(t));
+             }
+@@ -1730,11 +1805,11 @@
+             Ok((tex, level as u64, slice as u64, plane as u64, load as u64, store as u64, clear))
+         };
+         let mut colors = Vec::new();
+-        for _ in 0..MAX_COLOR {
+-            colors.push(att(c)?);
+-        }
+-        let depth = att(c)?;
+-        let stencil = att(c)?;
++        for rc in raw_colors {
++            colors.push(resolve_att(rc)?);
++        }
++        let depth = resolve_att(raw_depth)?;
++        let stencil = resolve_att(raw_stencil)?;
+         for (i, (tex, level, slice, plane, load, store, clear)) in colors.into_iter().enumerate() {
+             if tex.is_none() || i >= pass.color_attachments.len() {
+                 continue;

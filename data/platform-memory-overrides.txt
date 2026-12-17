@@ -1,0 +1,14 @@
+# Phase 27n: the twelve libsystem_platform routines that src/platform_memory.c
+# implements (docs/platform-memory-bridge.md). One "provider symbol" per line.
+/usr/lib/system/libsystem_platform.dylib _bzero
+/usr/lib/system/libsystem_platform.dylib _memcmp
+/usr/lib/system/libsystem_platform.dylib _memcpy
+/usr/lib/system/libsystem_platform.dylib _memmove
+/usr/lib/system/libsystem_platform.dylib _memset
+/usr/lib/system/libsystem_platform.dylib _strcmp
+/usr/lib/system/libsystem_platform.dylib _strcpy
+/usr/lib/system/libsystem_platform.dylib _strlen
+/usr/lib/system/libsystem_platform.dylib _strncmp
+/usr/lib/system/libsystem_platform.dylib _strncpy
+/usr/lib/system/libsystem_platform.dylib _strnlen
+/usr/lib/system/libsystem_platform.dylib _strstr

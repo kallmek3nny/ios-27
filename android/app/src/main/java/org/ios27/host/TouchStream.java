@@ -25,16 +25,27 @@ final class TouchStream implements AutoCloseable {
 
     private static final class Event {
         final Phase phase;
-        final float x, y;
+        final float x, y, secondX, secondY;
         final String edge;
         Event(Phase phase, float x, float y, String edge) {
-            if (phase == null || !Float.isFinite(x) || !Float.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1 ||
+            this(phase, x, y, edge, -1, -1);
+        }
+        Event(Phase phase, float x, float y, String edge, float secondX, float secondY) {
+            if (phase == null || !valid(x, y) ||
+                    ((secondX != -1 || secondY != -1) && !valid(secondX, secondY)) ||
                     !("none".equals(edge) || "top".equals(edge) || "bottom".equals(edge) ||
                       "left".equals(edge) || "right".equals(edge))) throw new IllegalArgumentException("Invalid touch");
             this.phase = phase; this.x = x; this.y = y; this.edge = edge;
+            this.secondX = secondX; this.secondY = secondY;
         }
-        Event as(Phase next) { return new Event(next, x, y, edge); }
+        static boolean valid(float x, float y) {
+            return x >= 0 && x <= 1 && y >= 0 && y <= 1;
+        }
+        boolean paired() { return secondX >= 0; }
+        Event as(Phase next) { return new Event(next, x, y, edge, secondX, secondY); }
         String command() {
+            if (paired()) return String.format(Locale.ROOT, "touch2 %s %.6f %.6f %.6f %.6f\n",
+                    phase.name().toLowerCase(Locale.ROOT), x, y, secondX, secondY);
             return String.format(Locale.ROOT, "touch %s %.6f %.6f %s\n",
                     phase.name().toLowerCase(Locale.ROOT), x, y, edge);
         }
@@ -75,12 +86,21 @@ final class TouchStream implements AutoCloseable {
     }
 
     void send(Phase phase, float x, float y, String edge) {
-        Event event = new Event(phase, x, y, edge);
+        enqueue(new Event(phase, x, y, edge));
+    }
+
+    void sendPair(Phase phase, float x, float y, float secondX, float secondY) {
+        if (!Event.valid(secondX, secondY)) throw new IllegalArgumentException("Invalid second touch");
+        enqueue(new Event(phase, x, y, "none", secondX, secondY));
+    }
+
+    private void enqueue(Event event) {
+        Phase phase = event.phase;
         Session session;
         synchronized (this) {
             session = active;
             if (destroyed || session == null) return;
-            if (phase != Phase.DOWN && !session.pressed) return;
+            if (phase != Phase.DOWN && (!session.pressed || event.paired() != session.latest.paired())) return;
             session.pressed = phase != Phase.UP;
             session.latest = event;
             if (phase == Phase.MOVE && !session.pending.isEmpty() && session.pending.peekLast().phase == Phase.MOVE)
@@ -114,7 +134,7 @@ final class TouchStream implements AutoCloseable {
                 if (session.closed) return;
                 ending = session.closing;
                 connection = session.connection;
-                event = ending ? session.latest.as(Phase.UP) : session.pending.pollFirst();
+                event = ending ? session.wirePosition.as(Phase.UP) : session.pending.pollFirst();
                 if (event == null) { session.scheduled = false; return; }
             }
             if (ending) {
@@ -133,6 +153,8 @@ final class TouchStream implements AutoCloseable {
                     }
                     if (discard) { close(connection); continue; }
                     connection.connect();
+                    // SimulatorHID maintains independent state for touch and touch2.
+                    connection.send("touch2 up 0 0 0 0\n");
                     connection.send(RESET.command());
                 }
                 synchronized (this) {

@@ -19,7 +19,15 @@ cross-build patches are kept in `patches/`; `source-patches.json` pins their
 resulting source-file hashes. The helper rejects other tracked modifications.
 Upstream GPL and submodule licenses remain applicable to any future distribution.
 
-Apply the patches to the pinned checkout before running the helper:
+Apply the patches to the pinned checkout before running the helper. The
+quickest way applies whichever patches are still missing, in order, and checks
+every resulting source hash:
+
+```sh
+python3 tools/darling-apply-patches.py --darling /path/to/pinned/darling
+```
+
+The equivalent individual commands are:
 
 ```sh
 git -C /path/to/pinned/darling apply /path/to/ios-27/integration/darling/patches/0001-cross-compiler-version.patch
@@ -54,6 +62,9 @@ git -C /path/to/pinned/darling/src/external/xnu apply /path/to/ios-27/integratio
 git -C /path/to/pinned/darling/src/external/xnu apply /path/to/ios-27/integration/darling/patches/0030-mach-msg2-bridge.patch
 git -C /path/to/pinned/darling/src/external/darlingserver apply /path/to/ios-27/integration/darling/patches/0031-migrating-server-fiber-tls.patch
 git -C /path/to/pinned/darling/src/external/darlingserver apply /path/to/ios-27/integration/darling/patches/0032-task-audit-identities.patch
+git -C /path/to/pinned/darling/src/external/darlingserver apply /path/to/ios-27/integration/darling/patches/0033-bank-voucher-manager.patch
+git -C /path/to/pinned/darling/src/external/darlingserver apply /path/to/ios-27/integration/darling/patches/0034-host-and-task-policy-queries.patch
+git -C /path/to/pinned/darling/src/external/darlingserver apply /path/to/ios-27/integration/darling/patches/0035-thread-voucher-purgeable-and-locks.patch
 ```
 
 The first patch fixes a configure-time Clang version probe that linked and
@@ -430,6 +441,94 @@ audit/security UID and GID fields consistent with the virtual identity model.
 Both native library modes pass the 12-check task-token and Mach-trailer probe.
 The UI jobs pass the earlier XPC token trap; iosurfaced reaches its real service
 loop. SpringBoard and backboardd next require native Mach voucher creation.
+
+Patch thirty-three registers voucher attribute managers for the BANK and
+PTHPRIORITY keys. runningboardd, backboardd and SpringBoard trapped in
+libdispatch ("Could not create task mach voucher"): every process creates its
+base voucher from a `{BANK, BANK_CREATE}` recipe, and the server had no BANK
+manager, so `host_create_mach_voucher` returned `KERN_INVALID_ARGUMENT`. XNU's
+own bank manager needs ledgers, thread groups and personas. The new one keeps no
+state: each value is a self-describing handle (the persistent default task
+value, an explicit task, or a holder/merchant account), with XNU's transitions
+for creation, send preprocessing, receive auto-redeem and redeem. Originator
+PIDs follow a voucher across processes. Persona tokens are not provided (there
+are no personas), and persona modification is refused as for an unentitled
+caller; libdispatch compiles its persona paths out of Simulator builds
+(`VOUCHER_USE_PERSONA` is 0 under `TARGET_OS_SIMULATOR` in its `internal.h`).
+The two queries newer XNU adds are answered too: `BANK_ORIGINATOR_PROXIMATE_PID`
+(the proximate process of an account is reported as its holder, which XNU's is
+for the first hop) and `BANK_PERSONA_ADOPT_ANY` (false). The PTHPRIORITY manager is XNU's own `ipc_pthread_priority.c`, with the
+IPC priority normalization it needs. The strict-reply bank query now succeeds
+with no persona instead of reaching a stub.
+
+The value policy passes 956,524 checks under ASan/UBSan with GCC and Clang.
+An in-process test boots the server's XNU layer with stub hooks and drives
+the managers through XNU's voucher code: libdispatch's recipe,
+`mach_voucher_attr_command`, content extraction, and A-to-B-to-C-to-A message
+transfers through the real send and receive voucher processing (76 checks;
+also clean under ASan). The unpatched server fails the same test at the first
+check with `KERN_INVALID_ARGUMENT`, as on the device. An AArch64 build of the
+duct-tape layer passes the same 76 checks under qemu-user (CPU emulation, not
+device evidence; `dserver-host/aarch64-linux-gnu-clang.cmake` with
+`-DDSERVER_DUCT_TAPE_ONLY=ON`). `tests/guest-voucher.c`
+adds the BANK recipe, a voucher round trip through a Mach message, and a
+PTHPRIORITY voucher; it compiles against Darling's SDK but has not run on the
+phone yet. Patch thirty-three has not been deployed to the device.
+
+```sh
+python3 integration/darling/tests/bank-voucher.py --fetch-pinned
+# Optional in-process test (builds the server's duct-tape layer on the host, see
+# dserver-host/; add --full-server to build and link darlingserver as well):
+python3 integration/darling/tests/bank-voucher.py \
+  --source /path/to/pinned/darling/src/external/darlingserver \
+  --darling /path/to/pinned/darling
+```
+
+Patch thirty-four removes server aborts that any guest could trigger with an
+ordinary query. A development probe (`dserver-host/probe/`) boots the server's
+XNU layer in-process and calls common task, thread, host and port routines with
+every small flavor, each in a forked child. It found 41 of 240 calls that
+reached `dtape_stub_unsafe()` and killed the whole server: `task_policy_get`
+for every flavor; `host_info` for `HOST_SCHED_INFO`, `HOST_RESOURCE_SIZES`,
+`HOST_CAN_HAS_DEBUGGER` and `HOST_VM_PURGABLE`; and `host_statistics` (and
+`host_statistics64`, which falls back to it) for `HOST_LOAD_INFO`,
+`HOST_EXPIRED_TASK_INFO` and every unknown flavor. These now follow XNU:
+scheduler information reports XNU's 10 ms quantum; resource sizes fail as in
+XNU; there is no kernel debugger and no purgeable memory; load averages and
+CPU ticks come from Linux (`sysinfo`, `/proc/stat`, with an all-idle fallback
+where Android denies `/proc/stat`); expired-task statistics are XNU's zero
+totals; task policy queries report a new task's policy, because
+`task_policy_set` already ignores changes (with XNU's size and root checks);
+unknown flavors return `KERN_INVALID_ARGUMENT`. After the patch the probe finds
+no aborts, on x86-64 and on AArch64 under qemu-user. The new in-process test
+passes 215 checks (also under ASan/UBSan and on AArch64 under qemu-user); the
+unpatched server aborts at its first check. The in-process tests now share
+`tests/host/dtape_test_harness.h`. Not yet deployed to the device.
+
+```sh
+python3 integration/darling/tests/dserver-inprocess.py --darling /path/to/pinned/darling \
+  [--arm64] [--asan] [--probe]
+```
+
+Patch thirty-five follows two independent reviews of patch thirty-three.
+`thread_set_mach_voucher` aborted the server; with real vouchers now in
+circulation it follows XNU (without bank ledgers or thread groups). The
+purgeable-memory controls that libmalloc uses (`vm_purgable_control`, through
+`_kernelrpc_mach_vm_purgable_control_trap`) and `task_purgable_info` aborted it
+too. Purgeable allocations are already accepted and never purged, so these now
+apply XNU's argument, address and write-permission checks and report memory as
+nonvolatile; a caller that checks for `VM_PURGABLE_EMPTY` keeps its contents.
+Statically declared XNU locks (`LCK_SPIN_DECLARE`, `LCK_MTX_DECLARE`) were never
+initialized, because duct-tape compiles out XNU's startup registrations; a
+contended one would have followed a NULL wait-queue pointer. They are now
+initialized when the server loads (seven locks, including the voucher hash and
+port-move locks). A new in-process test drives a voucher between two tasks
+through the real `mach_msg` trap (copyin, send preprocessing, receive
+postprocessing with `MACH_RCV_VOUCHER`, copyout) and checks the thread voucher
+and purgeable rules (94 checks; also under ASan/UBSan and on AArch64 under
+qemu-user). Patch thirty-three also now drops the bank attribute, instead of
+failing, for a pid it cannot encode, since XNU's IPC paths assert success.
+Not yet deployed to the device.
 
 x86Sim is a useful reference for `launchd_sim` startup, SimFramebuffer,
 SimulatorHID, IOSurface and Metal host-service protocols. Its current runtime

@@ -1,0 +1,37 @@
+name: phase27 arm64e pac
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  arm64e:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: install clang 20 (arm64e -fptrauth-calls)
+        run: |
+          timeout 120s sudo apt-get update
+          timeout 300s sudo apt-get install -y clang-20
+      - name: report pointer-authentication hardware
+        run: |
+          uname -m
+          grep -m1 -o -w 'paca' /proc/cpuinfo || echo "no paca in /proc/cpuinfo"
+      - name: configure
+        run: timeout 120s cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DIOS27_BUILD_TESTS=ON
+      - name: require phase27a fixtures
+        run: grep -q 'arm64e-pac-native' build/CTestTestfile.cmake
+      - name: build
+        run: timeout 300s cmake --build build --parallel 2
+      - name: arm64e tests
+        run: timeout 120s ctest --test-dir build -R 'arm64e|dyld-shared-cache' --timeout 60 --output-on-failure -V

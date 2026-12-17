@@ -41,6 +41,12 @@ typedef struct {
 int ios27_macho_parse(const uint8_t *data, size_t size,
                      ios27_macho_info *out, char *error, size_t error_size);
 
+/* Inspect a thin ARM64 header and its load commands. Segment sizes and VM
+ * ranges are checked. File offsets describe separately stored bytes, as
+ * in a dyld cache. Use ios27_macho_parse for a complete standalone file. */
+int ios27_macho_parse_commands(const uint8_t *data, size_t size,
+                              ios27_macho_info *out, char *error, size_t error_size);
+
 
 /* Host-independent preflight for 4 KiB / 16 KiB native mapping granules.
  * Must be called with metadata freshly produced by ios27_macho_parse.

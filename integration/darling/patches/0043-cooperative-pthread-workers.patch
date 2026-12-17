@@ -1,0 +1,50 @@
+diff --git a/private/pthread/workqueue_private.h b/private/pthread/workqueue_private.h
+--- a/private/pthread/workqueue_private.h
++++ b/private/pthread/workqueue_private.h
+@@ -132,6 +132,11 @@
+ int
+ _pthread_workqueue_addthreads(int numthreads, pthread_priority_t priority);
+ 
++// Request a cooperative worker thread (fine grained priority).
++__API_AVAILABLE(macos(12.0), ios(15.0))
++int
++_pthread_workqueue_add_cooperativethreads(int numthreads, pthread_priority_t priority);
++
+ // Should this thread return to the kernel?
+ __API_AVAILABLE(macos(10.13), ios(11.0), tvos(11.0), watchos(4.0))
+ bool
+diff --git a/src/pthread.c b/src/pthread.c
+--- a/src/pthread.c
++++ b/src/pthread.c
+@@ -2463,6 +2463,10 @@
+ 		self->arg = (void *)(uintptr_t)pp;
+ 		self->wq_nevents = 0;
+ 		if (os_likely(__workq_newapi)) {
++			// Dispatch needs the request type in the callback argument only.
++			if (flags & WQ_FLAG_THREAD_COOPERATIVE) {
++				pp |= _PTHREAD_PRIORITY_COOPERATIVE_FLAG;
++			}
+ 			(*__libdispatch_workerfunction)(pp);
+ 		} else {
+ 			_pthread_wqthread_legacy_worker_wrap(pp);
+@@ -2682,6 +2686,20 @@
+ }
+ 
+ int
++_pthread_workqueue_add_cooperativethreads(int numthreads, pthread_priority_t priority)
++{
++	if (__libdispatch_workerfunction == NULL) {
++		return EPERM;
++	}
++
++	int res = __workq_kernreturn(WQOPS_QUEUE_REQTHREADS2, NULL, numthreads, (int)priority);
++	if (res == -1) {
++		res = errno;
++	}
++	return res;
++}
++
++int
+ _pthread_workqueue_set_event_manager_priority(pthread_priority_t priority)
+ {
+ 	int res = __workq_kernreturn(WQOPS_SET_EVENT_MANAGER_PRIORITY, NULL, (int)priority, 0);

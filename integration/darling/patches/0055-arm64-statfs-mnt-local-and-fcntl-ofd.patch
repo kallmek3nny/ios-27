@@ -1,0 +1,202 @@
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/fstatfs.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/fstatfs.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/fstatfs.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/fstatfs.c
+@@ -22,7 +22,7 @@
+ 
+ long sys_fstatfs(int fd, struct bsd_statfs* buf)
+ {
+-#ifdef __x86_64__
++#if defined(__x86_64__) || defined(__aarch64__) || defined(__arm64__)
+ 	return sys_fstatfs64(fd, (struct bsd_statfs64*) buf);
+ #else
+ #	warning Not implemented
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c
+@@ -23,7 +23,7 @@
+ 
+ long sys_statfs(const char* path, struct bsd_statfs* buf)
+ {
+-#ifdef __x86_64__
++#if defined(__x86_64__) || defined(__aarch64__) || defined(__arm64__)
+ 	return sys_statfs64(path, (struct bsd_statfs64*) buf);
+ #else
+ #	warning Not implemented
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/getfsstat.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/getfsstat.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/getfsstat.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/getfsstat.c
+@@ -7,7 +7,7 @@
+ 
+ long sys_getfsstat(struct bsd_statfs* buf, int bufsize, int flags)
+ {
+-#ifdef __x86_64__
++#if defined(__x86_64__) || defined(__aarch64__) || defined(__arm64__)
+ 	return sys_getfsstat64((struct bsd_statfs64*) buf, bufsize, flags);
+ #else
+ #	warning Not implemented
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/stat/guest_mount.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/stat/guest_mount.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/stat/guest_mount.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/stat/guest_mount.c
+@@ -17,6 +17,23 @@
+ 
+ // the host's tree below the guest's /Volumes (the vchroot "exit path")
+ #define HOST_ROOT_ALIAS "/Volumes/SystemRoot"
++#define BSD_MNT_LOCAL 0x00001000u
++
++static int is_network_fstype(const char* fstype)
++{
++	if (fstype == NULL || fstype[0] == 0)
++		return 0;
++	return strcmp(fstype, "nfs") == 0
++		|| strcmp(fstype, "nfs4") == 0
++		|| strcmp(fstype, "cifs") == 0
++		|| strcmp(fstype, "smb3") == 0
++		|| strcmp(fstype, "smbfs") == 0
++		|| strcmp(fstype, "afpfs") == 0
++		|| strcmp(fstype, "webdav") == 0
++		|| strcmp(fstype, "davfs") == 0
++		|| strcmp(fstype, "9p") == 0
++		|| strncmp(fstype, "fuse.sshfs", 10) == 0;
++}
+ 
+ struct guest_root
+ {
+@@ -91,6 +108,8 @@
+ 		guest_mount_name(&root, mnton, buf->f_mntonname, sizeof(buf->f_mntonname), &listed);
+ 	else
+ 		buf->f_mntonname[0] = 0;
++	if (!is_network_fstype(buf->f_fstypename))
++		buf->f_flags |= BSD_MNT_LOCAL;
+ 	return 0;
+ }
+ 
+@@ -137,6 +156,8 @@
+ 		strlcpy(entry->f_mntonname, name, sizeof(entry->f_mntonname));
+ 		strlcpy(entry->f_fstypename, fstype, sizeof(entry->f_fstypename));
+ 		strlcpy(entry->f_mntfromname, mntfrom, sizeof(entry->f_mntfromname));
++		if (!is_network_fstype(entry->f_fstypename))
++			entry->f_flags |= BSD_MNT_LOCAL;
+ 	}
+ 
+ 	state->count++;
+diff --git a/darling/src/libsystem_kernel/emulation/include/conversion/fcntl/fcntl.h b/darling/src/libsystem_kernel/emulation/include/conversion/fcntl/fcntl.h
+--- a/darling/src/libsystem_kernel/emulation/include/conversion/fcntl/fcntl.h
++++ b/darling/src/libsystem_kernel/emulation/include/conversion/fcntl/fcntl.h
+@@ -20,6 +20,9 @@
+ 	LINUX_F_SETOWN_EX,
+ 	LINUX_F_GETOWN_EX,
+ 	LINUX_F_GETOWNER_UIDS,
++	LINUX_F_OFD_GETLK = 36,
++	LINUX_F_OFD_SETLK = 37,
++	LINUX_F_OFD_SETLKW = 38,
+ 	LINUX_F_DUPFD_CLOEXEC = 1030,
+ 	LINUX_F_ADD_SEALS = 1033,
+ 	LINUX_F_GET_SEALS = 1034,
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/fcntl/fcntl.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/fcntl/fcntl.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/fcntl/fcntl.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/fcntl/fcntl.c
+@@ -31,6 +31,18 @@
+ #ifndef O_DIRECTORY
+ #   define O_DIRECTORY 0x100000
+ #endif
++#ifndef F_OFD_SETLK
++#   define F_OFD_SETLK         90
++#endif
++#ifndef F_OFD_SETLKW
++#   define F_OFD_SETLKW        91
++#endif
++#ifndef F_OFD_GETLK
++#   define F_OFD_GETLK         92
++#endif
++#ifndef F_OFD_SETLKWTIMEOUT
++#   define F_OFD_SETLKWTIMEOUT 93
++#endif
+ #ifndef MAXPATHLEN
+ #	define MAXPATHLEN 1024
+ #endif
+@@ -73,6 +85,10 @@
+ 		case F_SETLK:  return LINUX_F_SETLK;
+ 		case F_SETLKW: return LINUX_F_SETLKW;
+ 		case F_GETLK:  return LINUX_F_GETLK;
++		case F_OFD_GETLK: return LINUX_F_OFD_GETLK;
++		case F_OFD_SETLK: return LINUX_F_OFD_SETLK;
++		case F_OFD_SETLKW:
++		case F_OFD_SETLKWTIMEOUT: return LINUX_F_OFD_SETLKW;
+ 		case F_DUPFD_CLOEXEC: return LINUX_F_DUPFD_CLOEXEC;
+ 		default:       return -1;
+ 	};
+@@ -290,6 +306,7 @@
+ 				return -EINVAL;
+ 			break;
+ 		case F_GETPATH:
++		case F_GETPATH_NOFIRMLINK:
+ 		{
+ 			ret = fdpath(fd, arg, MAXPATHLEN);
+ 			if (ret < 0)
+@@ -299,23 +316,48 @@
+ 		}
+ 		case F_SETLK:
+ 		case F_SETLKW:
+-		case F_GETLK: {
+-			struct bsd_flock* bsd_struct = arg;
++		case F_GETLK:
++		case F_OFD_SETLK:
++		case F_OFD_SETLKW:
++		case F_OFD_SETLKWTIMEOUT:
++		case F_OFD_GETLK: {
++			struct bsd_flock* bsd_struct = (struct bsd_flock*)arg;
+ 			struct linux_flock* linux_struct = __builtin_alloca(sizeof(struct linux_flock));
+ 			linux_struct->l_type = flock_type_bsd_to_linux(bsd_struct->l_type);
+ 			linux_struct->l_whence = bsd_struct->l_whence;
+ 			linux_struct->l_start = bsd_struct->l_start;
+ 			linux_struct->l_len = bsd_struct->l_len;
+-			linux_struct->l_pid = bsd_struct->l_pid;
+-			arg = linux_struct;
++			/* Linux F_OFD_* locks require l_pid == 0. */
++			linux_struct->l_pid = (cmd == F_OFD_SETLK || cmd == F_OFD_SETLKW ||
++				cmd == F_OFD_SETLKWTIMEOUT || cmd == F_OFD_GETLK) ? 0 : bsd_struct->l_pid;
++			arg = (long)linux_struct;
+ 		} break;
+-		case F_FULLFSYNC: {
++		case F_FULLFSYNC:
++		case F_BARRIERFSYNC: {
+ 			ret = LINUX_SYSCALL1(__NR_fsync, fd);
+ 			if (ret < 0)
+ 				ret = errno_linux_to_bsd(ret);
+ 			return 0;
+ 		};
++		case F_PREALLOCATE: {
++			fstore_t* store = (fstore_t*)arg;
++#ifdef __NR_fcntl64
++			ret = LINUX_SYSCALL(__NR_fcntl64, fd, LINUX_F_GETFD, 0);
++#else
++			ret = LINUX_SYSCALL(__NR_fcntl, fd, LINUX_F_GETFD, 0);
++#endif
++			if (ret < 0)
++				return errno_linux_to_bsd(ret);
++			if (store != NULL)
++				store->fst_bytesalloc = store->fst_length;
++			return 0;
++		}
+ 		case F_NOCACHE:
++		case F_GLOBAL_NOCACHE:
++		case F_RDAHEAD:
++		case F_RDADVISE:
++		case F_SETNOSIGPIPE:
++		case F_GETNOSIGPIPE:
+ 		{
+ 			// Only a caching hint; Linux has no per-descriptor equivalent
+ 			// (O_DIRECT has alignment requirements that F_NOCACHE does
+@@ -356,7 +398,11 @@
+ 			break;
+ 		case F_SETLK:
+ 		case F_SETLKW:
+-		case F_GETLK: {
++		case F_GETLK:
++		case F_OFD_SETLK:
++		case F_OFD_SETLKW:
++		case F_OFD_SETLKWTIMEOUT:
++		case F_OFD_GETLK: {
+ 			struct bsd_flock* bsd_struct = original_arg;
+ 			struct linux_flock* linux_struct = arg;
+ 			bsd_struct->l_type = flock_type_linux_to_bsd(linux_struct->l_type);

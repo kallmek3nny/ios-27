@@ -1,0 +1,171 @@
+diff --git a/bsd/pthread/priority_private.h b/bsd/pthread/priority_private.h
+--- a/bsd/pthread/priority_private.h
++++ b/bsd/pthread/priority_private.h
+@@ -102,7 +102,8 @@
+ #define _PTHREAD_PRIORITY_SCHED_PRI_FLAG                0x20000000u
+ #define _PTHREAD_PRIORITY_SCHED_PRI_MASK                0x0000ffffu
+ #define _PTHREAD_PRIORITY_ENFORCE_FLAG                  0x10000000u /* dispatch only */
+-#define _PTHREAD_PRIORITY_OVERRIDE_FLAG                 0x08000000u /* unused */
++#define _PTHREAD_PRIORITY_COOPERATIVE_FLAG              0x08000000u
++#define _PTHREAD_PRIORITY_OVERRIDE_FLAG                 _PTHREAD_PRIORITY_COOPERATIVE_FLAG /* legacy name */
+ #define _PTHREAD_PRIORITY_FALLBACK_FLAG                 0x04000000u
+ #define _PTHREAD_PRIORITY_EVENT_MANAGER_FLAG            0x02000000u
+ #define _PTHREAD_PRIORITY_NEEDS_UNBIND_FLAG             0x01000000u
+diff --git a/bsd/pthread/workqueue_syscalls.h b/bsd/pthread/workqueue_syscalls.h
+--- a/bsd/pthread/workqueue_syscalls.h
++++ b/bsd/pthread/workqueue_syscalls.h
+@@ -58,6 +58,7 @@
+ #define WQ_FLAG_THREAD_TSD_BASE_SET             0x00200000  /* tsd base has already been set */
+ #define WQ_FLAG_THREAD_WORKLOOP                 0x00400000  /* workloop thread */
+ #define WQ_FLAG_THREAD_OUTSIDEQOS               0x00800000  /* thread qos changes should not be sent to kernel */
++#define WQ_FLAG_THREAD_COOPERATIVE              0x01000000  /* worker is servicing a cooperative request */
+ 
+ #define WQ_KEVENT_LIST_LEN  16 // WORKQ_KEVENT_EVENT_BUFFER_LEN
+ #define WQ_KEVENT_DATA_SIZE (32 * 1024)
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.c
+@@ -9,6 +9,7 @@
+ 
+ #define __PTHREAD_EXPOSE_INTERNALS__ 1
+ #include <pthread/priority_private.h>
++#include <pthread/workqueue_syscalls.h>
+ 
+ #include <darling/emulation/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/bsdthread/bsdthread_create.h>
+@@ -31,7 +32,8 @@
+ /*
+  * Workqueue thread requests.
+  *
+- * libdispatch asks for worker threads with WQOPS_QUEUE_REQTHREADS (count in
++ * libdispatch asks for worker threads with WQOPS_QUEUE_REQTHREADS or
++ * WQOPS_QUEUE_REQTHREADS2 (count in
+  * `affinity`, pthread priority in `prio`) and never retries a request, so a
+  * request must neither be dropped nor make the requesting thread wait for a
+  * worker to become free: on macOS the kernel queues it and services it later.
+@@ -75,36 +77,6 @@
+ #define WQ_PARK_TIMEOUT		15
+ 
+ 
+-#define WQOPS_QUEUE_ADD 1
+-#define WQOPS_QUEUE_REMOVE 2
+-#define WQOPS_THREAD_RETURN 4
+-#define WQOPS_THREAD_SETCONC  8
+-#define WQOPS_THREAD_KEVENT_RETURN 0x40
+-#define WQOPS_THREAD_WORKLOOP_RETURN 0x100
+-#define WQOPS_QUEUE_NEWSPISUPP  0x10
+-#define WQOPS_QUEUE_REQTHREADS  0x20
+-#define WQOPS_QUEUE_REQTHREADS2    0x30
+-#define WQOPS_SET_EVENT_MANAGER_PRIORITY 0x80
+-#define WQOPS_SETUP_DISPATCH 0x400
+-
+-// Flags for the newly spawned thread:
+-// WQ_FLAG_THREAD_NEWSPI
+-// WQ_FLAG_THREAD_REUSE (0 if thread is newly spawned)
+-// item is unused in "new SPI"
+-
+-#define WQ_FLAG_THREAD_PRIO_SCHED    0x00008000
+-#define WQ_FLAG_THREAD_PRIO_QOS      0x00004000
+-#define WQ_FLAG_THREAD_PRIO_MASK     0x00000fff
+-
+-#define WQ_FLAG_THREAD_OVERCOMMIT    0x00010000
+-#define WQ_FLAG_THREAD_REUSE         0x00020000
+-#define WQ_FLAG_THREAD_NEWSPI        0x00040000
+-#define WQ_FLAG_THREAD_KEVENT        0x00080000
+-#define WQ_FLAG_THREAD_EVENT_MANAGER 0x00100000
+-#define WQ_FLAG_THREAD_TSD_BASE_SET  0x00200000
+-#define WQ_FLAG_THREAD_WORKLOOP      0x00400000
+-#define WQ_FLAG_THREAD_OUTSIDEQOS    0x00800000
+-
+ #define WORKQ_EXIT_THREAD_NKEVENT (-1)
+ 
+ struct timespec
+@@ -128,9 +100,15 @@
+ static libsimple_lock_t workq_lock = LIBSIMPLE_LOCK_INITIALIZER;
+ static TAILQ_HEAD(parked_head, parked_thread) workq_parked = TAILQ_HEAD_INITIALIZER(workq_parked);
+ 
+-// Pending (not yet serviced) thread requests other than kevent deliveries,
+-// counted per thread QoS (0-7) and overcommit bit: index qos * 2 + overcommit.
+-#define WQ_BUCKETS 16
++// Pending thread requests other than kevent deliveries, indexed by QoS (0-7)
++// then request type. Higher indices at the same QoS are serviced first.
++enum wq_request_type {
++	WQ_REQUEST_CONSTRAINED,
++	WQ_REQUEST_COOPERATIVE,
++	WQ_REQUEST_OVERCOMMIT,
++	WQ_REQUEST_TYPES,
++};
++#define WQ_BUCKETS (8 * WQ_REQUEST_TYPES)
+ static unsigned int wq_pending[WQ_BUCKETS];
+ 
+ // Pending kevent deliveries, oldest first. Each wq_kevent_data belongs to a
+@@ -182,13 +160,22 @@
+ 	int qos = flags & WQ_FLAG_THREAD_PRIO_MASK;
+ 	if (qos > 7)
+ 		qos = 7;
+-	return qos * 2 + ((flags & WQ_FLAG_THREAD_OVERCOMMIT) ? 1 : 0);
++	enum wq_request_type type = WQ_REQUEST_CONSTRAINED;
++	if (flags & WQ_FLAG_THREAD_OVERCOMMIT)
++		type = WQ_REQUEST_OVERCOMMIT;
++	else if (flags & WQ_FLAG_THREAD_COOPERATIVE)
++		type = WQ_REQUEST_COOPERATIVE;
++	return qos * WQ_REQUEST_TYPES + type;
+ }
+ 
+ static int flags_of_bucket(int bucket)
+ {
+-	return WQ_FLAG_THREAD_NEWSPI | WQ_FLAG_THREAD_PRIO_QOS | (bucket / 2)
+-		| ((bucket & 1) ? WQ_FLAG_THREAD_OVERCOMMIT : 0);
++	static const int type_flags[WQ_REQUEST_TYPES] = {
++		[WQ_REQUEST_OVERCOMMIT] = WQ_FLAG_THREAD_OVERCOMMIT,
++		[WQ_REQUEST_COOPERATIVE] = WQ_FLAG_THREAD_COOPERATIVE,
++	};
++	return WQ_FLAG_THREAD_NEWSPI | WQ_FLAG_THREAD_PRIO_QOS |
++		(bucket / WQ_REQUEST_TYPES) | type_flags[bucket % WQ_REQUEST_TYPES];
+ }
+ 
+ static bool is_constrained(int flags)
+@@ -205,8 +192,8 @@
+ 
+ // Takes the most urgent pending request that the limits allow to run now and
+ // counts it as running. Kevent deliveries come first (their requester is
+-// blocked waiting), then the highest QoS, overcommit before constrained at
+-// the same QoS. Called with workq_lock held.
++// blocked waiting), then the highest QoS, with overcommit before cooperative
++// and ordinary constrained requests at the same QoS. Called with workq_lock held.
+ static bool take_request_locked(struct wq_assignment* out)
+ {
+ 	if (wq_running >= WQ_MAX_THREADS)
+@@ -519,7 +506,6 @@
+ #ifndef VARIANT_DYLD
+ 	struct wq_kevent_data* wq_event = NULL;
+ 
+-	// item is only used with WQOPS_QUEUE_ADD
+ 	switch (options)
+ 	{
+ 		case WQOPS_THREAD_WORKLOOP_RETURN:
+@@ -533,12 +519,23 @@
+ 		case WQOPS_SET_EVENT_MANAGER_PRIORITY:
+ 		case WQOPS_QUEUE_NEWSPISUPP:
+ 			return 0;
++		case WQOPS_QUEUE_REQTHREADS2:
++		{
++			int flags = extract_wq_flags(prio);
++			if (affinity <= 0 || affinity > 65535 ||
++					(flags & WQ_FLAG_THREAD_PRIO_MASK) == 0)
++				return -EINVAL;
++			if (affinity > 1)
++				return -ENOTSUP;
++			if (flags & (WQ_FLAG_THREAD_OVERCOMMIT | WQ_FLAG_THREAD_EVENT_MANAGER))
++				return -EINVAL;
++			return queue_requests(flags | WQ_FLAG_THREAD_COOPERATIVE, affinity, NULL);
++		}
+ 		case WQOPS_QUEUE_REQTHREAD_FOR_KEVENT:
+ 		{
+ 			wq_event = (struct wq_kevent_data*) item;
+ 			affinity = 1;
+ 		}
+-		case WQOPS_QUEUE_REQTHREADS2: // with prop bucket
+ 		case WQOPS_QUEUE_REQTHREADS:
+ 		{
+ 			// affinity contains thread count

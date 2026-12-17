@@ -54,8 +54,8 @@ static int within(uint64_t offset, uint64_t length, size_t size) {
            length <= (uint64_t)size - offset;
 }
 
-int ios27_macho_parse(const uint8_t *data, size_t size,
-                     ios27_macho_info *out, char *error, size_t error_size) {
+static int parse_macho(const uint8_t *data, size_t size, int check_file_ranges,
+                       ios27_macho_info *out, char *error, size_t error_size) {
     uint32_t command_count, command_bytes;
     size_t cursor, end;
     if (out == NULL || data == NULL)
@@ -109,8 +109,8 @@ int ios27_macho_parse(const uint8_t *data, size_t size,
             s->filesize = u64(p + 48);
             s->maxprot = u32(p + 56);
             s->initprot = u32(p + 60);
-            if (!within(s->fileoff, s->filesize, size) ||
-                s->filesize > s->vmsize ||
+            if ((check_file_ranges && !within(s->fileoff, s->filesize, size)) ||
+                s->filesize > UINT64_MAX - s->fileoff || s->filesize > s->vmsize ||
                 s->vmsize > UINT64_MAX - s->vmaddr)
                 return bad(error, error_size, "invalid segment %s bounds", s->name);
         } else if (cmd == LC_MAIN) {
@@ -159,6 +159,16 @@ int ios27_macho_parse(const uint8_t *data, size_t size,
     if (error != NULL && error_size != 0u)
         error[0] = '\0';
     return 0;
+}
+
+int ios27_macho_parse(const uint8_t *data, size_t size,
+                     ios27_macho_info *out, char *error, size_t error_size) {
+    return parse_macho(data, size, 1, out, error, error_size);
+}
+
+int ios27_macho_parse_commands(const uint8_t *data, size_t size,
+                              ios27_macho_info *out, char *error, size_t error_size) {
+    return parse_macho(data, size, 0, out, error, error_size);
 }
 
 

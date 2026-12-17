@@ -8,6 +8,8 @@ typedef uint32_t mach_msg_return_t, mach_msg_option_t, mach_port_t, mach_msg_tim
 typedef struct { uint32_t msgh_bits, msgh_size, msgh_remote_port, msgh_local_port, msgh_voucher_port; int32_t msgh_id; } mach_msg_header_t;
 #define MACH_SEND_MSG 1
 #define MACH_RCV_MSG 2
+#define MACH_RCV_LARGE 4
+#define MACH_RCV_TOO_LARGE 0x10004004
 #define MACH_PORT_NULL 0
 #define MACH_MSG_SUCCESS 0
 #define MACH_MSGH_BITS_COMPLEX 0x80000000u
@@ -44,7 +46,32 @@ int main(void) {
     answer = 0x10004003; aux[0] = UINT64_MAX;
     CHECK(mach_msg2_internal(vectors, 2 | DARLING_MACH64_VECTOR, 0, 0, 0, pair(0, 53), 2, 7) == answer);
     CHECK(aux[0] == UINT64_MAX);
+    // A size probe reports an empty auxiliary channel without overwriting the payload.
+    answer = MACH_RCV_TOO_LARGE;
+    CHECK(mach_msg2_internal(vectors, MACH_RCV_MSG | DARLING_MACH64_VECTOR,
+                             0, 0, 0, pair(0, 53), 2, 7) == answer);
+    CHECK(aux[0] == UINT64_MAX);
+    CHECK(mach_msg2_internal(vectors, MACH_RCV_MSG | MACH_RCV_LARGE | DARLING_MACH64_VECTOR,
+                             0, 0, 0, pair(0, 53), 2, 7) == answer);
+    CHECK(aux[0] == 0 && aux[1] == UINT64_MAX);
+    answer = MACH_MSG_SUCCESS;
+    uint8_t payload[1024] = {0};
+    vectors[1].data = (uintptr_t)payload;
+    vectors[1].send_size = sizeof(payload);
+    CHECK(mach_msg2_internal(vectors, MACH_SEND_MSG | DARLING_MACH64_VECTOR,
+                             pair(19, 2), 42, pair(0, 27), 0, 0, 7) == MACH_MSG_SUCCESS);
+    CHECK(sent == &message && sent_size == sizeof(message) && received_size == 0);
     unsigned before = calls;
+    vectors[1].send_size = sizeof(payload) + 1;
+    CHECK(mach_msg2_internal(vectors, MACH_SEND_MSG | DARLING_MACH64_VECTOR,
+                             pair(19, 2), 42, pair(0, 27), 0, 0, 7) == DARLING_MACH_SEND_AUX_TOO_LARGE);
+    vectors[1].send_size = 7;
+    CHECK(mach_msg2_internal(vectors, MACH_SEND_MSG | DARLING_MACH64_VECTOR,
+                             pair(19, 2), 42, pair(0, 27), 0, 0, 7) == DARLING_MACH_SEND_AUX_TOO_SMALL);
+    vectors[1].data = 0;
+    vectors[1].send_size = 8;
+    CHECK(mach_msg2_internal(vectors, MACH_SEND_MSG | DARLING_MACH64_VECTOR,
+                             pair(19, 2), 42, pair(0, 27), 0, 0, 7) == MACH_SEND_INVALID_DATA);
     for (unsigned count = 0; count <= 4; ++count) {
         if (count == 1 || count == 2) continue;
         CHECK(mach_msg2_internal(vectors, 2 | DARLING_MACH64_VECTOR, 0, 0, 0, 0, count, 7) == MACH_RCV_INVALID_DATA);

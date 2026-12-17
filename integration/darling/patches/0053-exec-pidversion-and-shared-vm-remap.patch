@@ -1,0 +1,428 @@
+diff --git a/duct-tape/src/task.c b/duct-tape/src/task.c
+--- a/duct-tape/src/task.c
++++ b/duct-tape/src/task.c
+@@ -192,10 +192,17 @@
+ 
+ 	task->xnu_task.audit_token.val[5] = task->saved_pid;
+ 	// Audit tokens identify a task incarnation, not just its reusable PID.
+-	static uint64_t next_pidversion;
+-	uint64_t pidversion = __atomic_add_fetch(&next_pidversion, 1, __ATOMIC_RELAXED);
+-	if (pidversion > UINT32_MAX) panic("Audit PID generation exhausted");
+-	task->xnu_task.audit_token.val[7] = (uint32_t)pidversion;
++	// Preserve pidversion across execve of the same PID so posix_spawn parents
++	// (launchd/runningboardd) and FrontBoard observe one consistent vpid.
++	if (parent_task != NULL && parent_task->saved_pid == task->saved_pid &&
++	    parent_task->xnu_task.audit_token.val[7] != 0) {
++		task->xnu_task.audit_token.val[7] = parent_task->xnu_task.audit_token.val[7];
++	} else {
++		static uint64_t next_pidversion;
++		uint64_t pidversion = __atomic_add_fetch(&next_pidversion, 1, __ATOMIC_RELAXED);
++		if (pidversion > UINT32_MAX) panic("Audit PID generation exhausted");
++		task->xnu_task.audit_token.val[7] = (uint32_t)pidversion;
++	}
+ 
+ 	if (architecture == dserver_rpc_architecture_x86_64 || architecture == dserver_rpc_architecture_arm64) {
+ 		task_set_64Bit_addr(&task->xnu_task);
+diff --git a/duct-tape/src/memory.c b/duct-tape/src/memory.c
+--- a/duct-tape/src/memory.c
++++ b/duct-tape/src/memory.c
+@@ -200,6 +200,54 @@
+ 	return count;
+ };
+ 
++static void dtape_map_remove_shared_range_locked(vm_map_t map, uint64_t address, uint64_t size) {
++	uint64_t end = address + size;
++	dtape_map_shared_entry_t* entry;
++	dtape_map_shared_entry_t* tmp;
++	dtape_map_shared_entry_t* tail_entries[8];
++	size_t tail_count = 0;
++
++	RB_FOREACH_SAFE(entry, dtape_map_shared_entry_head, &map->shared_entries, tmp) {
++		uint64_t entry_end = entry->address + entry->size;
++		if (entry_end <= address || entry->address >= end) {
++			continue;
++		}
++
++		RB_REMOVE(dtape_map_shared_entry_head, &map->shared_entries, entry);
++
++		// Preserve left prefix if any
++		if (entry->address < address) {
++			uint64_t left_size = address - entry->address;
++			dtape_map_shared_entry_t* left = dtape_map_shared_entry_create(
++				entry->address, left_size, entry->page_offset, entry->descriptor);
++			if (left && tail_count < sizeof(tail_entries) / sizeof(*tail_entries)) {
++				tail_entries[tail_count++] = left;
++			} else if (left) {
++				dtape_map_shared_entry_destroy(left);
++			}
++		}
++
++		// Preserve right suffix if any
++		if (entry_end > end) {
++			uint64_t right_size = entry_end - end;
++			uint64_t page_delta = dtape_byte_count_to_page_count_round_down(end - entry->address);
++			dtape_map_shared_entry_t* right = dtape_map_shared_entry_create(
++				end, right_size, entry->page_offset + page_delta, entry->descriptor);
++			if (right && tail_count < sizeof(tail_entries) / sizeof(*tail_entries)) {
++				tail_entries[tail_count++] = right;
++			} else if (right) {
++				dtape_map_shared_entry_destroy(right);
++			}
++		}
++
++		dtape_map_shared_entry_destroy(entry);
++	}
++
++	for (size_t i = 0; i < tail_count; ++i) {
++		dtape_map_insert_shared_entry_locked(map, tail_entries[i]);
++	}
++};
++
+ // TODO: we should have the process inform us when it unmaps a shared entry that we remapped;
+ //       right now, we only close the memfd when the process dies (so the memory is potentially in-use needlessly).
+ 
+@@ -1413,27 +1461,36 @@
+ 	return kr;
+ };
+ 
++typedef struct dtape_remap_segment {
++	uintptr_t src_addr;
++	size_t size;
++	size_t page_offset;
++	dtape_map_shared_descriptor_t* descriptor;
++} dtape_remap_segment_t;
++
+ static kern_return_t mach_vm_remap_external_shared(vm_map_t target_map, mach_vm_offset_t* address, mach_vm_size_t size, mach_vm_offset_t mask, int flags, vm_map_t src_map, mach_vm_offset_t memory_address, vm_prot_t* cur_protection, vm_prot_t* max_protection, vm_inherit_t inheritance) {
+ 	kern_return_t kr = KERN_SUCCESS;
+-	int memfd = -1;
+-	void* mapped_addr = NULL;
+ 	dtape_memory_region_info_t region_info;
+ 	int prot = 0;
+-	vm_map_address_t target_addr = 0;
+ 	vm_prot_t vm_prot = VM_PROT_NONE;
+-	dtape_map_shared_descriptor_t* descriptor = NULL;
+-	dtape_map_shared_entry_t* src_shared_entry = NULL;
+-	dtape_map_shared_entry_t* target_shared_entry = NULL;
+-	dtape_map_shared_entry_t* src_existing_entries[8];
+-	size_t src_existing_entry_count = 0;
++	dtape_remap_segment_t* segments = NULL;
++	size_t seg_count = 0;
++	size_t seg_cap = 0;
++	vm_map_address_t target_addr = 0;
++	bool target_reserved = false;
++
++	(void)mask;
++	(void)inheritance;
+ 
+ 	uintptr_t end_memaddr = mach_vm_round_page(memory_address + size);
+ 	uintptr_t start_memaddr = mach_vm_trunc_page(memory_address);
+ 	size_t map_size = end_memaddr - start_memaddr;
++	if (map_size == 0) {
++		return KERN_INVALID_ARGUMENT;
++	}
+ 
+-	if (!dtape_hooks->task_get_memory_region_info(src_map->dtape_task->context, memory_address, &region_info)) {
+-		kr = KERN_FAILURE;
+-		goto out;
++	if (!dtape_hooks->task_get_memory_region_info(src_map->dtape_task->context, start_memaddr, &region_info)) {
++		return KERN_FAILURE;
+ 	}
+ 
+ 	if (region_info.protection & dtape_memory_protection_read) {
+@@ -1449,91 +1506,195 @@
+ 		vm_prot |= VM_PROT_EXECUTE;
+ 	}
+ 
+-	dtape_mutex_lock(&src_map->shared_entry_lock);
+-
+-	src_existing_entry_count = dtape_map_find_shared_entries_locked(src_map, start_memaddr, map_size, src_existing_entries, sizeof(src_existing_entries) / sizeof(*src_existing_entries));
+-
+-	if (src_existing_entry_count == 1 && src_existing_entries[0]->address == start_memaddr && src_existing_entries[0]->size >= map_size) {
+-		// special case for what LLDB does with dyld info
+-		dtape_map_shared_descriptor_retain(src_existing_entries[0]->descriptor);
+-		descriptor = src_existing_entries[0]->descriptor;
++	// Walk [start_memaddr, end_memaddr), reusing existing shared memfd segments and
++	// promoting any non-shared sub-ranges into fresh shared memfds.
++	uintptr_t cursor = start_memaddr;
++	while (cursor < end_memaddr) {
++		dtape_map_shared_entry_t* existing = NULL;
++		uintptr_t existing_addr = 0;
++		size_t existing_size = 0;
++		size_t existing_page_offset = 0;
++		dtape_map_shared_descriptor_t* existing_desc = NULL;
++
++		dtape_mutex_lock(&src_map->shared_entry_lock);
++		if (dtape_map_find_shared_entries_locked(src_map, cursor, end_memaddr - cursor, &existing, 1) == 1) {
++			existing_addr = existing->address;
++			existing_size = existing->size;
++			existing_page_offset = existing->page_offset;
++			existing_desc = existing->descriptor;
++			dtape_map_shared_descriptor_retain(existing_desc);
++		}
+ 		dtape_mutex_unlock(&src_map->shared_entry_lock);
+-		goto src_setup_done;
+-	} else if (src_existing_entry_count != 0) {
+-		// TODO: handle this case gracefully
+-		dtape_stub_unsafe("Cannot complexly remap existing shared regions yet");
+-	}
+-
+-	dtape_mutex_unlock(&src_map->shared_entry_lock);
+-
+-	memfd = memfd_create("darling-remapped", MFD_CLOEXEC);
+-	if (memfd < 0) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
+ 
+-	if (ftruncate(memfd, map_size) < 0) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
++		if (seg_count == seg_cap) {
++			size_t next_cap = seg_cap ? seg_cap * 2 : 8;
++			dtape_remap_segment_t* next = realloc(segments, next_cap * sizeof(*segments));
++			if (!next) {
++				if (existing_desc) {
++					dtape_map_shared_descriptor_release(existing_desc);
++				}
++				kr = KERN_RESOURCE_SHORTAGE;
++				goto out;
++			}
++			segments = next;
++			seg_cap = next_cap;
++		}
+ 
+-	mapped_addr = mmap(NULL, map_size, PROT_READ | PROT_WRITE, MAP_SHARED, memfd, 0);
+-	if (mapped_addr == MAP_FAILED) {
+-		mapped_addr = NULL;
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
++		if (existing_desc && existing_addr <= cursor) {
++			uintptr_t seg_end = existing_addr + existing_size;
++			if (seg_end > end_memaddr) {
++				seg_end = end_memaddr;
++			}
++			size_t seg_size = seg_end - cursor;
++			size_t page_delta = dtape_byte_count_to_page_count_round_down(cursor - existing_addr);
++			segments[seg_count++] = (dtape_remap_segment_t){
++				.src_addr = cursor,
++				.size = seg_size,
++				.page_offset = existing_page_offset + page_delta,
++				.descriptor = existing_desc, // transfers retained ref
++			};
++			cursor = seg_end;
++			continue;
++		}
++
++		uintptr_t seg_end = (existing_desc && existing_addr < end_memaddr) ? existing_addr : end_memaddr;
++		if (existing_desc) {
++			dtape_map_shared_descriptor_release(existing_desc);
++			existing_desc = NULL;
++		}
++
++		size_t seg_size = seg_end - cursor;
++		int memfd = memfd_create("darling-remapped", MFD_CLOEXEC);
++		if (memfd < 0) {
++			kr = KERN_RESOURCE_SHORTAGE;
++			goto out;
++		}
++		if (ftruncate(memfd, seg_size) < 0) {
++			close(memfd);
++			kr = KERN_RESOURCE_SHORTAGE;
++			goto out;
++		}
++		void* mapped_addr = mmap(NULL, seg_size, PROT_READ | PROT_WRITE, MAP_SHARED, memfd, 0);
++		if (mapped_addr == MAP_FAILED) {
++			close(memfd);
++			kr = KERN_RESOURCE_SHORTAGE;
++			goto out;
++		}
++		dtape_map_shared_descriptor_t* desc = dtape_map_shared_descriptor_create(memfd, seg_size);
++		if (!desc) {
++			munmap(mapped_addr, seg_size);
++			close(memfd);
++			kr = KERN_RESOURCE_SHORTAGE;
++			goto out;
++		}
+ 
+-	descriptor = dtape_map_shared_descriptor_create(memfd, map_size);
+-	if (!descriptor) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
+-	memfd = -1; // the descriptor now owns the memfd
++		kr = copyinmap(src_map, cursor, mapped_addr, seg_size);
++		munmap(mapped_addr, seg_size);
++		if (kr != KERN_SUCCESS) {
++			dtape_map_shared_descriptor_release(desc);
++			goto out;
++		}
+ 
+-	// FIXME: there's a race here between us reading the memory from the source process into the memfd and
+-	//        when we actually replace the mapping in the source process with our shared version.
+-	//        in that short window, other threads in the source process may be modifying the region
+-	//        and any changes they make during that time will be lost when we replace it with our shared version.
+-	//
+-	//        even if we refactor this code to perform the memfd creation and setup within the source process,
+-	//        there would still be a race since we can't actually prevent other threads from accessing that memory.
++		if (dtape_hooks->task_map_file(src_map->dtape_task->context, desc->memfd,
++			dtape_byte_count_to_page_count_round_up(seg_size), prot, cursor, 0,
++			dtape_memory_flag_fixed | dtape_memory_flag_overwrite) != cursor) {
++			dtape_map_shared_descriptor_release(desc);
++			kr = KERN_FAILURE;
++			goto out;
++		}
+ 
+-	kr = copyinmap(src_map, start_memaddr, mapped_addr, map_size);
+-	if (kr != KERN_SUCCESS) {
+-		goto out;
+-	}
++		dtape_map_shared_entry_t* src_entry = dtape_map_shared_entry_create(cursor, seg_size, 0, desc);
++		if (!src_entry) {
++			dtape_map_shared_descriptor_release(desc);
++			kr = KERN_RESOURCE_SHORTAGE;
++			goto out;
++		}
++		dtape_mutex_lock(&src_map->shared_entry_lock);
++		dtape_map_remove_shared_range_locked(src_map, cursor, seg_size);
++		dtape_map_insert_shared_entry_locked(src_map, src_entry);
++		dtape_mutex_unlock(&src_map->shared_entry_lock);
+ 
+-	if (dtape_hooks->task_map_file(src_map->dtape_task->context, descriptor->memfd, dtape_byte_count_to_page_count_round_up(map_size), prot, start_memaddr, 0, dtape_memory_flag_fixed | dtape_memory_flag_overwrite) != start_memaddr) {
+-		kr = KERN_FAILURE;
+-		goto out;
++		segments[seg_count++] = (dtape_remap_segment_t){
++			.src_addr = cursor,
++			.size = seg_size,
++			.page_offset = 0,
++			.descriptor = desc, // transfers creator ref
++		};
++		cursor = seg_end;
+ 	}
+ 
+-	src_shared_entry = dtape_map_shared_entry_create(start_memaddr, map_size, 0, descriptor);
+-	if (!src_shared_entry) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
++	bool anywhere = (flags & VM_FLAGS_ANYWHERE) != 0;
++	bool overwrite = (flags & VM_FLAGS_OVERWRITE) != 0;
+ 
+-	dtape_map_insert_shared_entry(src_map, src_shared_entry);
+-	src_shared_entry = NULL; // the map now owns the shared entry
++	if (anywhere) {
++		if (seg_count == 1) {
++			target_addr = dtape_hooks->task_map_file(target_map->dtape_task->context,
++				segments[0].descriptor->memfd,
++				dtape_byte_count_to_page_count_round_up(segments[0].size),
++				prot, 0, segments[0].page_offset, dtape_memory_flag_none);
++			if (!target_addr) {
++				kr = KERN_NO_SPACE;
++				goto out;
++			}
++			dtape_map_shared_entry_t* dst_entry = dtape_map_shared_entry_create(
++				target_addr, segments[0].size, segments[0].page_offset, segments[0].descriptor);
++			if (!dst_entry) {
++				kr = KERN_RESOURCE_SHORTAGE;
++				goto out;
++			}
++			dtape_mutex_lock(&target_map->shared_entry_lock);
++			dtape_map_remove_shared_range_locked(target_map, target_addr, segments[0].size);
++			dtape_map_insert_shared_entry_locked(target_map, dst_entry);
++			dtape_mutex_unlock(&target_map->shared_entry_lock);
++			goto done;
++		}
+ 
+-src_setup_done:
+-	target_addr = dtape_hooks->task_map_file(target_map->dtape_task->context, descriptor->memfd, dtape_byte_count_to_page_count_round_up(map_size), prot, 0, 0, dtape_memory_flag_none);
+-	if (!target_addr) {
+-		kr = KERN_FAILURE;
+-		goto out;
++		target_addr = dtape_hooks->task_allocate_pages(target_map->dtape_task->context,
++			dtape_byte_count_to_page_count_round_up(map_size), prot, 0, dtape_memory_flag_none);
++		if (!target_addr) {
++			kr = KERN_NO_SPACE;
++			goto out;
++		}
++		target_reserved = true;
++		overwrite = true;
++	} else {
++		target_addr = mach_vm_trunc_page(*address);
+ 	}
+ 
+-	target_shared_entry = dtape_map_shared_entry_create(target_addr, map_size, 0, descriptor);
+-	if (!target_shared_entry) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
++	dtape_memory_flags_t dst_flags = dtape_memory_flag_fixed;
++	if (overwrite) {
++		dst_flags |= dtape_memory_flag_overwrite;
++	}
++
++	for (size_t i = 0; i < seg_count; ++i) {
++		uintptr_t dst = target_addr + (segments[i].src_addr - start_memaddr);
++		uintptr_t mapped = dtape_hooks->task_map_file(target_map->dtape_task->context,
++			segments[i].descriptor->memfd,
++			dtape_byte_count_to_page_count_round_up(segments[i].size),
++			prot, dst, segments[i].page_offset, dst_flags);
++		if (mapped != dst) {
++			if (target_reserved) {
++				dtape_hooks->task_free_pages(target_map->dtape_task->context, target_addr,
++					dtape_byte_count_to_page_count_round_up(map_size));
++			}
++			kr = KERN_NO_SPACE;
++			goto out;
++		}
+ 	}
+ 
+-	dtape_map_insert_shared_entry(target_map, target_shared_entry);
+-	target_shared_entry = NULL; // the map now owns the shared entry
++	dtape_mutex_lock(&target_map->shared_entry_lock);
++	dtape_map_remove_shared_range_locked(target_map, target_addr, map_size);
++	for (size_t i = 0; i < seg_count; ++i) {
++		uintptr_t dst = target_addr + (segments[i].src_addr - start_memaddr);
++		dtape_map_shared_entry_t* dst_entry = dtape_map_shared_entry_create(
++			dst, segments[i].size, segments[i].page_offset, segments[i].descriptor);
++		if (dst_entry) {
++			dtape_map_insert_shared_entry_locked(target_map, dst_entry);
++		}
++	}
++	dtape_mutex_unlock(&target_map->shared_entry_lock);
+ 
++done:
+ 	*max_protection = VM_PROT_ALL;
+ 	*cur_protection = vm_prot;
+ 	*address = target_addr;
+@@ -1543,28 +1704,10 @@
+ 	}
+ 
+ out:
+-	if (mapped_addr) {
+-		if (munmap(mapped_addr, map_size) < 0) {
+-			dtape_log_error("failed to unmap memfd");
+-		}
+-	}
+-
+-	if (descriptor) {
+-		dtape_map_shared_descriptor_release(descriptor);
+-	}
+-
+-	if (src_shared_entry) {
+-		dtape_map_shared_entry_destroy(src_shared_entry);
++	for (size_t i = 0; i < seg_count; ++i) {
++		dtape_map_shared_descriptor_release(segments[i].descriptor);
+ 	}
+-
+-	if (target_shared_entry) {
+-		dtape_map_shared_entry_destroy(target_shared_entry);
+-	}
+-
+-	if (memfd >= 0) {
+-		close(memfd);
+-	}
+-
++	free(segments);
+ 	return kr;
+ };
+ 

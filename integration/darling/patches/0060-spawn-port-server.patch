@@ -1,0 +1,232 @@
+diff --git a/duct-tape/include/darlingserver/duct-tape.h b/duct-tape/include/darlingserver/duct-tape.h
+--- a/duct-tape/include/darlingserver/duct-tape.h
++++ b/duct-tape/include/darlingserver/duct-tape.h
+@@ -109,6 +109,12 @@
+  * any other value, including other negative ones such as -2 (`nobody`), is stored as the new id.
+  */
+ void dtape_task_uidgid(dtape_task_t* task, int new_uid, int new_gid, int* old_uid, int* old_gid);
++typedef struct dtape_spawn_ports dtape_spawn_ports_t;
++dtape_spawn_ports_t* dtape_spawn_ports_copy(dtape_task_t* source, bool set_bootstrap,
++    uint32_t bootstrap, const uint32_t* registered, unsigned count, int* result);
++void dtape_spawn_ports_apply(dtape_task_t* target, dtape_spawn_ports_t* ports);
++void dtape_spawn_ports_dispose(dtape_spawn_ports_t* ports);
++
+ void dtape_task_retain(dtape_task_t* task);
+ void dtape_task_release(dtape_task_t* task);
+ void dtape_task_dying(dtape_task_t* task);
+diff --git a/duct-tape/src/task.c b/duct-tape/src/task.c
+--- a/duct-tape/src/task.c
++++ b/duct-tape/src/task.c
+@@ -17,13 +17,90 @@
+ #include <kern/sync_sema.h>
+ #include <mach/mach_traps.h>
+ #include <mach/mach_port.h>
++#include <ipc/ipc_object.h>
+ #include <ipc/ipc_hash.h>
+ 
+ #include <stdlib.h>
+ #include <stdint.h>
+ 
++/* XNU's libsa/stdlib.h omits the host allocator used for spawn records. */
++void* calloc(size_t count, size_t size);
++
+ task_t kernel_task = NULL;
+ 
++struct dtape_spawn_ports {
++	bool set_bootstrap;
++	ipc_port_t bootstrap;
++	ipc_port_t* registered;
++	unsigned count;
++};
++
++static kern_return_t copy_spawn_send_right(ipc_space_t space, uint32_t name, ipc_port_t* port) {
++	*port = CAST_MACH_NAME_TO_PORT(name);
++	if (!MACH_PORT_VALID(name)) return KERN_SUCCESS;
++	ipc_object_t object = IO_NULL;
++	kern_return_t result = ipc_object_copyin(space, name, MACH_MSG_TYPE_COPY_SEND, &object,
++		0, NULL, IPC_OBJECT_COPYIN_FLAGS_SOFT_FAIL_IMMOVABLE_SEND);
++	if (result == KERN_SUCCESS) *port = ip_object_to_port(object);
++	else *port = IP_NULL;
++	return result;
++}
++
++void dtape_spawn_ports_dispose(dtape_spawn_ports_t* ports) {
++	if (!ports) return;
++	if (IP_VALID(ports->bootstrap)) ipc_port_release_send(ports->bootstrap);
++	if (ports->registered) {
++		for (unsigned i = 0; i < ports->count; i++) {
++			if (IP_VALID(ports->registered[i])) ipc_port_release_send(ports->registered[i]);
++		}
++		kfree(ports->registered, ports->count * sizeof(ipc_port_t));
++	}
++	free(ports);
++}
++
++dtape_spawn_ports_t* dtape_spawn_ports_copy(dtape_task_t* source, bool set_bootstrap,
++	uint32_t bootstrap, const uint32_t* registered, unsigned count, int* result) {
++	*result = KERN_INVALID_ARGUMENT;
++	if (count > TASK_PORT_REGISTER_MAX) return NULL;
++	dtape_spawn_ports_t* ports = calloc(1, sizeof(*ports));
++	if (!ports) {
++		*result = KERN_RESOURCE_SHORTAGE;
++		return NULL;
++	}
++	ports->set_bootstrap = set_bootstrap;
++	ports->count = count;
++	if (count) {
++		ports->registered = kalloc(count * sizeof(ipc_port_t));
++		if (!ports->registered) {
++			*result = KERN_RESOURCE_SHORTAGE;
++			free(ports);
++			return NULL;
++		}
++		memset(ports->registered, 0, count * sizeof(ipc_port_t));
++	}
++	ipc_space_t space = source->xnu_task.itk_space;
++	*result = set_bootstrap ? copy_spawn_send_right(space, bootstrap, &ports->bootstrap) : KERN_SUCCESS;
++	for (unsigned i = 0; *result == KERN_SUCCESS && i < count; i++)
++		*result = copy_spawn_send_right(space, registered[i], &ports->registered[i]);
++	if (*result == KERN_SUCCESS) return ports;
++	dtape_spawn_ports_dispose(ports);
++	return NULL;
++}
++
++void dtape_spawn_ports_apply(dtape_task_t* target, dtape_spawn_ports_t* ports) {
++	if (ports->set_bootstrap) {
++		kern_return_t result = task_set_special_port_internal(&target->xnu_task, TASK_BOOTSTRAP_PORT, ports->bootstrap);
++		if (result == KERN_SUCCESS) ports->bootstrap = IP_NULL;
++		else dtape_log_error("spawn bootstrap port install failed: %d", result);
++	}
++	if (ports->count) {
++		kern_return_t result = mach_ports_register(&target->xnu_task, ports->registered, ports->count);
++		if (result == KERN_SUCCESS) ports->registered = NULL;
++		else dtape_log_error("spawn registered ports install failed: %d", result);
++	}
++	dtape_spawn_ports_dispose(ports);
++}
++
+ void dtape_task_init(void) {
+ 	// this will assign to kernel_task
+ 	dserver_rpc_architecture_t arch = dserver_rpc_architecture_invalid;
+diff --git a/scripts/generate-rpc-wrappers.py b/scripts/generate-rpc-wrappers.py
+--- a/scripts/generate-rpc-wrappers.py
++++ b/scripts/generate-rpc-wrappers.py
+@@ -836,6 +836,18 @@
+ 		('uuid', 'void*', 'uint64_t'),
+ 	], []),
+ 
++	# Deliver the calling task's spawn port rights to its own exec or its direct
++	# fork child before that child runs its first replacement image.
++	('spawn_ports', [
++		('child', 'int32_t'),
++		('set_bootstrap', 'bool'),
++		('bootstrap', 'uint32_t'),
++		('registered_count', 'uint32_t'),
++		('registered0', 'uint32_t'),
++		('registered1', 'uint32_t'),
++		('registered2', 'uint32_t'),
++	], []),
++
+ 	# Return the same process generation carried by Mach audit tokens.
+ 	('get_process_pidversion', [
+ 		('pid', 'int32_t'),
+diff --git a/internal-include/darlingserver/process.hpp b/internal-include/darlingserver/process.hpp
+--- a/internal-include/darlingserver/process.hpp
++++ b/internal-include/darlingserver/process.hpp
+@@ -128,6 +128,8 @@
+ 		void _closeMapsDescriptor();
+ 		std::weak_ptr<Process> _parentProcess;
+ 		bool _startSuspended = false;
++		dtape_spawn_ports_t* _spawnPorts = nullptr;
++		bool _uncheckedForkImage = false;
+ 		bool _pendingReplacement = false;
+ 		std::unordered_map<uintptr_t, std::shared_ptr<Kqchan>> _kqchannels;
+ 		std::unordered_map<uintptr_t, std::weak_ptr<Kqchan::Process>> _listeningKqchannels;
+diff --git a/src/process.cpp b/src/process.cpp
+--- a/src/process.cpp
++++ b/src/process.cpp
+@@ -344,6 +344,11 @@
+ 		// replace the old task with a new task that inherits from it
+ 		auto oldTask = _dtapeTask;
+ 		auto newTask = dtape_task_create(oldTask, _nspid, this, static_cast<dserver_rpc_architecture_t>(_architecture));
++		_uncheckedForkImage = false;
++		if (_spawnPorts) {
++			dtape_spawn_ports_apply(newTask, _spawnPorts);
++			_spawnPorts = nullptr;
++		}
+ 		_dtapeTask = newTask;
+ 
+ 		// now replace the main thread's duct-taped thread with a new one
+@@ -398,6 +403,7 @@
+ 	} else if (isFork) {
+ 		// fork case
+ 
++		_uncheckedForkImage = true;
+ 		if (architecture != _architecture) {
+ 			throw std::runtime_error("Impossible: parent process architecture != child process architecture on fork");
+ 		}
+@@ -1069,6 +1075,8 @@
+ 		if (forkWaitSemaphore) {
+ 			dtape_semaphore_destroy(forkWaitSemaphore);
+ 		}
++		dtape_spawn_ports_dispose(self->_spawnPorts);
++		self->_spawnPorts = nullptr;
+ 		dtape_task_release(self->_dtapeTask);
+ 		self->_dtapeTask = nullptr;
+ 	});
+diff --git a/src/call.cpp b/src/call.cpp
+--- a/src/call.cpp
++++ b/src/call.cpp
+@@ -1007,6 +1007,52 @@
+ 	_sendReply(code);
+ };
+ 
++void DarlingServer::Call::SpawnPorts::processCall() {
++	auto thread = _thread.lock();
++	auto source = thread ? thread->process() : nullptr;
++	if (!source) {
++		_sendReply(-ESRCH);
++		return;
++	}
++	if (_body.registered_count > 3 || _body.child < 0) {
++		_sendReply(-EINVAL);
++		return;
++	}
++	auto target = source;
++	if (_body.child != 0) {
++		auto entry = processRegistry().lookupEntryByNSID(_body.child);
++		if (!entry || (*entry)->parentProcess() != source) {
++			_sendReply(-ESRCH);
++			return;
++		}
++		target = *entry;
++	}
++
++	int result = 0;
++	{
++		std::unique_lock sourceLock(source->_rwlock, std::defer_lock);
++		std::unique_lock targetLock(target->_rwlock, std::defer_lock);
++		if (target != source) std::lock(sourceLock, targetLock);
++		else sourceLock.lock();
++		if (source->_dead || target->_dead || target->_pendingReplacement ||
++				(target != source && !target->_uncheckedForkImage)) {
++			result = -ESRCH;
++		} else if (!_body.set_bootstrap && !_body.registered_count) {
++			dtape_spawn_ports_dispose(target->_spawnPorts);
++			target->_spawnPorts = nullptr;
++		} else if (target->_spawnPorts) {
++			result = -EBUSY;
++		} else {
++			const uint32_t names[] = {_body.registered0, _body.registered1, _body.registered2};
++			int status;
++			target->_spawnPorts = dtape_spawn_ports_copy(source->_dtapeTask, _body.set_bootstrap,
++				_body.bootstrap, names, _body.registered_count, &status);
++			if (!target->_spawnPorts) result = status == 6 /* KERN_RESOURCE_SHORTAGE */ ? -ENOMEM : -EINVAL;
++		}
++	}
++	_sendReply(result);
++};
++
+ void DarlingServer::Call::Sigprocess::processCall() {
+ 	int code = 0;
+ 	int newBSDSignal = 0;

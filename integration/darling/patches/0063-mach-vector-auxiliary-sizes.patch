@@ -1,0 +1,46 @@
+diff --git a/libsyscall/mach/darling_mach_msg2.h b/libsyscall/mach/darling_mach_msg2.h
+--- a/libsyscall/mach/darling_mach_msg2.h
++++ b/libsyscall/mach/darling_mach_msg2.h
+@@ -1,5 +1,6 @@
+ /* Native scalar/vector mach_msg2 transport through the existing Mach server.
+  * ABI: Apple xnu-12377.1.9, mach/message.h and libsyscall/mach/mach_msg.c.
++ * Auxiliary sends are validated as in osfmk/ipc/mach_msg.c and ipc_policy.h.
+  * Empty auxiliary receives use XNU's zero-sized EOF header. */
+ #ifndef DARLING_MACH_MSG2_H
+ #define DARLING_MACH_MSG2_H
+@@ -15,6 +16,9 @@
+ #define DARLING_MACH64_VECTOR UINT64_C(0x100000000)
+ #define DARLING_MACH64_CLASSIFICATION UINT64_C(0x1e00000000)
+ #define DARLING_MACH_SEND_INVALID_OPTIONS 0x10000013
++#define DARLING_MACH_SEND_AUX_TOO_SMALL 0x10000018
++#define DARLING_MACH_SEND_AUX_TOO_LARGE 0x10000019
++#define DARLING_MACH_AUX_MAX_SIZE 1024
+ 
+ mach_msg_return_t mach_msg2_internal(void* data, uint64_t options, uint64_t bits_size,
+ 		uint64_t ports, uint64_t voucher_id, uint64_t descriptors_receive,
+@@ -40,8 +44,11 @@
+ 		send_size = sends ? vectors[0].send_size : 0;
+ 		receive_size = receives ? vectors[0].receive_size : 0;
+ 		if (sends == 2 && vectors[1].send_size) {
+-			// Non-empty auxiliary payloads require a server-side transport extension.
+-			if (!vectors[1].data || vectors[1].send_size != sizeof(struct darling_msg_aux)) return MACH_SEND_INVALID_DATA;
++			// The server transport has no auxiliary channel. A valid payload is not
++			// delivered; receivers get the EOF header, as for any scalar sender.
++			if (!vectors[1].data) return MACH_SEND_INVALID_DATA;
++			if (vectors[1].send_size < sizeof(struct darling_msg_aux)) return DARLING_MACH_SEND_AUX_TOO_SMALL;
++			if (vectors[1].send_size > DARLING_MACH_AUX_MAX_SIZE) return DARLING_MACH_SEND_AUX_TOO_LARGE;
+ 		}
+ 		if (receives == 2 && vectors[1].receive_size) {
+ 			aux = (struct darling_msg_aux*)(uintptr_t)(vectors[1].receive ? vectors[1].receive : vectors[1].data);
+@@ -64,7 +71,10 @@
+ 	mach_msg_return_t result = mach_msg_overwrite(send, (mach_msg_option_t)options,
+ 		send_size, receive_size, (mach_port_t)(descriptors_receive >> 32),
+ 		(mach_msg_timeout_t)timeout, MACH_PORT_NULL, receive, 0);
+-	if (result == MACH_MSG_SUCCESS && (options & MACH_RCV_MSG) && aux) {
++	// The vector receive ABI reports message and auxiliary sizes together.
++	// This transport supplies no auxiliary data, including on a size probe.
++	if ((result == MACH_MSG_SUCCESS || (result == MACH_RCV_TOO_LARGE && (options & MACH_RCV_LARGE))) &&
++			(options & MACH_RCV_MSG) && aux) {
+ 		const struct darling_msg_aux eof = {0};
+ 		memcpy(aux, &eof, sizeof(eof));
+ 	}

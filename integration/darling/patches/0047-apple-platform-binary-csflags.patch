@@ -1,0 +1,175 @@
+diff --git a/src/code-signing.cpp b/src/code-signing.cpp
+--- a/src/code-signing.cpp
++++ b/src/code-signing.cpp
+@@ -30,6 +30,7 @@
+ #include <openssl/evp.h>
+ #include <openssl/objects.h>
+ #include <openssl/x509.h>
++#include <openssl/x509_vfy.h>
+ 
+ #include <sys/stat.h>
+ #include <unistd.h>
+@@ -52,6 +53,18 @@
+ // cms-dual fixture)
+ static constexpr const char* codeDirectoryDigestsAttribute = "1.2.840.113635.100.9.2";
+ 
++// SHA-256 digest of the public Apple Root CA certificate
++// (C=US, O=Apple Inc., OU=Apple Certification Authority, CN=Apple Root CA).
++static constexpr uint8_t appleRootCaSha256[32] = {
++	0xb0, 0xb1, 0x73, 0x0e, 0xcb, 0xc7, 0xff, 0x45,
++	0x05, 0x14, 0x2c, 0x49, 0xf1, 0x29, 0x5e, 0x6e,
++	0xda, 0x6b, 0xca, 0xed, 0x7e, 0x2c, 0x68, 0xc5,
++	0xbe, 0x91, 0xb5, 0xa1, 0x10, 0x01, 0xf0, 0x24,
++};
++
++// Apple macOS / Simulator Software Signing leaf certificate extension OID.
++static constexpr const char* appleSoftwareSigningMarkerOid = "1.2.840.113635.100.6.22";
++
+ // the entitlements that are looked up
+ static constexpr const char* getTaskAllowEntitlement = "com.apple.security.get-task-allow";
+ static constexpr const char* disableLibraryValidationEntitlement = "com.apple.security.cs.disable-library-validation";
+@@ -97,6 +110,14 @@
+ 	using TypesPointer = std::unique_ptr<STACK_OF(ASN1_TYPE), Deleter<STACK_OF(ASN1_TYPE), freeTypes>>;
+ 	using CertificatesPointer = std::unique_ptr<STACK_OF(X509), Deleter<STACK_OF(X509), freeCertificates>>;
+ 
++	void freeOwnedCertificates(STACK_OF(X509)* certificates) {
++		sk_X509_pop_free(certificates, X509_free);
++	};
++
++	using OwnedCertificatesPointer = std::unique_ptr<STACK_OF(X509), Deleter<STACK_OF(X509), freeOwnedCertificates>>;
++	using StorePointer = std::unique_ptr<X509_STORE, Deleter<X509_STORE, X509_STORE_free>>;
++	using StoreCtxPointer = std::unique_ptr<X509_STORE_CTX, Deleter<X509_STORE_CTX, X509_STORE_CTX_free>>;
++
+ 	// reads exactly `length` bytes at `offset`
+ 	bool readAt(int fd, uint64_t offset, void* buffer, size_t length) {
+ 		auto out = static_cast<uint8_t*>(buffer);
+@@ -172,6 +193,102 @@
+ 		return false;
+ 	};
+ 
++	bool verifyApplePlatformCms(const struct dc_cs_image& image) {
++		if (image.team_id[0] != '\0' || !image.cms || image.cms_length == 0 || !image.codedirectory) {
++			return false;
++		}
++
++		const struct dc_cs_codedirectory* primary = nullptr;
++		for (uint32_t i = 0; i < image.codedirectory_count; ++i) {
++			if (image.codedirectories[i].slot == CSSLOT_CODEDIRECTORY) {
++				primary = &image.codedirectories[i];
++			}
++		}
++		if (!primary) {
++			return false;
++		}
++
++		const unsigned char* data = image.cms;
++		CmsPointer cms(d2i_CMS_ContentInfo(nullptr, &data, image.cms_length));
++		if (!cms || OBJ_obj2nid(CMS_get0_type(cms.get())) != NID_pkcs7_signed || CMS_is_detached(cms.get()) != 1) {
++			return false;
++		}
++
++		STACK_OF(CMS_SignerInfo)* signers = CMS_get0_SignerInfos(cms.get());
++		if (!signers || sk_CMS_SignerInfo_num(signers) != 1) {
++			return false;
++		}
++
++		BioPointer content(BIO_new_mem_buf(primary->data, static_cast<int>(primary->length)));
++		if (!content) {
++			return false;
++		}
++
++		if (CMS_verify(cms.get(), nullptr, nullptr, content.get(), nullptr, CMS_BINARY | CMS_NO_SIGNER_CERT_VERIFY) != 1) {
++			return false;
++		}
++
++		if (image.codedirectory != primary && !cmsListsCodeDirectory(sk_CMS_SignerInfo_value(signers, 0), *image.codedirectory)) {
++			return false;
++		}
++
++		CertificatesPointer signerCerts(CMS_get0_signers(cms.get()));
++		if (!signerCerts || sk_X509_num(signerCerts.get()) != 1) {
++			return false;
++		}
++		X509* leaf = sk_X509_value(signerCerts.get(), 0);
++		if (!leaf) {
++			return false;
++		}
++
++		ObjectPointer markerOid(OBJ_txt2obj(appleSoftwareSigningMarkerOid, 1));
++		bool hasPlatformMarker = (image.platform != 0) || (markerOid && X509_get_ext_by_OBJ(leaf, markerOid.get(), -1) >= 0);
++		if (!hasPlatformMarker) {
++			return false;
++		}
++
++		OwnedCertificatesPointer allCerts(CMS_get1_certs(cms.get()));
++		if (!allCerts) {
++			return false;
++		}
++
++		X509* pinnedRoot = nullptr;
++		for (int i = 0; i < sk_X509_num(allCerts.get()); ++i) {
++			X509* cert = sk_X509_value(allCerts.get(), i);
++			uint8_t digest[32];
++			unsigned int digestLen = 0;
++			if (cert && X509_digest(cert, EVP_sha256(), digest, &digestLen) == 1 &&
++				digestLen == sizeof(appleRootCaSha256) &&
++				memcmp(digest, appleRootCaSha256, sizeof(appleRootCaSha256)) == 0)
++			{
++				pinnedRoot = cert;
++				break;
++			}
++		}
++		if (!pinnedRoot) {
++			return false;
++		}
++
++		StorePointer store(X509_STORE_new());
++		if (!store || X509_STORE_add_cert(store.get(), pinnedRoot) != 1) {
++			return false;
++		}
++
++		StoreCtxPointer ctx(X509_STORE_CTX_new());
++		if (!ctx || X509_STORE_CTX_init(ctx.get(), store.get(), leaf, allCerts.get()) != 1) {
++			return false;
++		}
++
++		X509_VERIFY_PARAM* param = X509_STORE_CTX_get0_param(ctx.get());
++		if (!param) {
++			return false;
++		}
++		X509_VERIFY_PARAM_set_flags(param, X509_V_FLAG_NO_CHECK_TIME);
++		X509_VERIFY_PARAM_set_purpose(param, X509_PURPOSE_ANY);
++
++		return X509_verify_cert(ctx.get()) == 1;
++	};
++
+ 	void copyString(char* destination, size_t size, const char* source) {
+ 		size_t length = strnlen(source, size - 1);
+ 		memcpy(destination, source, length);
+@@ -461,6 +578,7 @@
+ 		}
+ 	}
+ 
++	bool applePlatform = false;
+ 	if (image.cms && image.cms_length > 0) {
+ 		std::string cmsProblem;
+ 		if (checkIntegrity && verifyCms(image, result.signerKey, cmsProblem) != 0) {
+@@ -469,6 +587,9 @@
+ 				problem = cmsProblem;
+ 			}
+ 		}
++		if (problem.empty()) {
++			applePlatform = verifyApplePlatformCms(image);
++		}
+ 		result.state.signer = dserver_cs_signer_certificate;
+ 	} else {
+ 		result.state.signer = dserver_cs_signer_adhoc;
+@@ -499,7 +620,7 @@
+ 		result.derEntitlements.assign(image.der_entitlements, image.der_entitlements + image.der_entitlements_length);
+ 	}
+ 
+-	bool isTrusted = trusted && trusted(image.cdhash);
++	bool isTrusted = (trusted && trusted(image.cdhash)) || applePlatform;
+ 
+ 	result.state.status = dserver_cs_status_valid;
+ 	result.state.flags = statusFlags(image, getTaskAllow, isTrusted);

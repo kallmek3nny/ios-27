@@ -110,8 +110,12 @@ mapping restrictions in named-service-shim.md still apply.
 ## Native simulator frame preview
 
 The debug-only **Open native frame preview** button opens `NativeFrameActivity`.
-It reads `files/ios27-device-min/data/framebuffer.ring`, the native
-SimFramebuffer port's live SFBR ring. The reader samples at up to approximately
+It reads `files/<device>/data/framebuffer.ring`, the native SimFramebuffer
+port's live SFBR ring. `<device>` is the `device` intent extra when given
+(`adb shell am start -n org.ios27.host/.NativeFrameActivity --es device ios27-device-ui`);
+otherwise it is whichever of `ios27-device-ui` (the SpringBoard UI boot) and
+`ios27-device-min` published a frame most recently, or the staged one of the
+two, preferring `ios27-device-ui`, before any frame exists. The reader samples at up to approximately
 30 Hz, reuses its pixel buffers, and permits only one pending UI delivery.
 It verifies the publication and slot metadata again after copying to reject
 overwritten or in-progress frames. A fresh descriptor follows atomically

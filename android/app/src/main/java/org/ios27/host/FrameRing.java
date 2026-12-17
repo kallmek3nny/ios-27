@@ -14,8 +14,8 @@ import java.nio.channels.FileChannel;
  * Single consumer: returned pixels are reusable, so consume before read(). */
 final class FrameRing {
     private static final int HEADER_SIZE = 4096, SLOTS = 4, METADATA_SIZE = 272;
-    private final ByteBuffer before = ByteBuffer.allocate(METADATA_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-    private final ByteBuffer after = ByteBuffer.allocate(METADATA_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer before = ByteBuffer.allocateDirect(METADATA_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer after = ByteBuffer.allocateDirect(METADATA_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private ByteBuffer pixels;
     private int[] argb;
     private long lastSequence, lastProducer;
@@ -56,7 +56,7 @@ final class FrameRing {
             int length = stride * height;
             if (length > slotBytes) throw new IOException("Native frame exceeds its ring slot");
             if (pixels == null || pixels.capacity() != length) {
-                pixels = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
+                pixels = ByteBuffer.allocateDirect(length).order(ByteOrder.LITTLE_ENDIAN);
             }
             pixels.clear();
             readFully(file, pixels, HEADER_SIZE + (long) latest * slotBytes);

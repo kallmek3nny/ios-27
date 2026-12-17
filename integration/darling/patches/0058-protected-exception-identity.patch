@@ -1,0 +1,138 @@
+diff --git a/duct-tape/xnu/osfmk/mach/exception_types.h b/duct-tape/xnu/osfmk/mach/exception_types.h
+--- a/duct-tape/xnu/osfmk/mach/exception_types.h
++++ b/duct-tape/xnu/osfmk/mach/exception_types.h
+@@ -123,6 +123,9 @@
+  *	the thread identity and state.
+  */
+ 
++/* Report a thread ID and a task identity token, without control ports. */
++# define EXCEPTION_IDENTITY_PROTECTED   4
++
+ #define MACH_EXCEPTION_ERRORS           0x40000000
+ /*	include additional exception specific errors, not used yet.  */
+ 
+diff --git a/duct-tape/xnu/osfmk/mach/mach_exc.defs b/duct-tape/xnu/osfmk/mach/mach_exc.defs
+--- a/duct-tape/xnu/osfmk/mach/mach_exc.defs
++++ b/duct-tape/xnu/osfmk/mach/mach_exc.defs
+@@ -130,4 +130,12 @@
+ #endif
+ 			);
+ 
++/* mach_exc message 2408. Only the identity token is a port descriptor. */
++routine mach_exception_raise_identity_protected(
++			exception_port  : mach_port_t;
++			thread_id       : uint64_t;
++			task_token      : mach_port_t;
++			exception       : exception_type_t;
++			code            : mach_exception_data_t);
++
+ /* vim: set ft=c : */
+diff --git a/duct-tape/xnu/osfmk/kern/ipc_tt.c b/duct-tape/xnu/osfmk/kern/ipc_tt.c
+--- a/duct-tape/xnu/osfmk/kern/ipc_tt.c
++++ b/duct-tape/xnu/osfmk/kern/ipc_tt.c
+@@ -3732,6 +3732,11 @@ thread_set_exception_ports(
+ 		case EXCEPTION_STATE:
+ 		case EXCEPTION_STATE_IDENTITY:
+ 			break;
++		case EXCEPTION_IDENTITY_PROTECTED:
++			if (!(new_behavior & MACH_EXCEPTION_CODES)) {
++				return KERN_INVALID_ARGUMENT;
++			}
++			break;
+ 
+ 		default:
+ 			return KERN_INVALID_ARGUMENT;
+@@ -3832,6 +3837,11 @@ task_set_exception_ports(
+ 		case EXCEPTION_STATE:
+ 		case EXCEPTION_STATE_IDENTITY:
+ 			break;
++		case EXCEPTION_IDENTITY_PROTECTED:
++			if (!(new_behavior & MACH_EXCEPTION_CODES)) {
++				return KERN_INVALID_ARGUMENT;
++			}
++			break;
+ 
+ 		default:
+ 			return KERN_INVALID_ARGUMENT;
+@@ -3961,6 +3971,11 @@ thread_swap_exception_ports(
+ 		case EXCEPTION_STATE:
+ 		case EXCEPTION_STATE_IDENTITY:
+ 			break;
++		case EXCEPTION_IDENTITY_PROTECTED:
++			if (!(new_behavior & MACH_EXCEPTION_CODES)) {
++				return KERN_INVALID_ARGUMENT;
++			}
++			break;
+ 
+ 		default:
+ 			return KERN_INVALID_ARGUMENT;
+@@ -4089,6 +4104,11 @@ task_swap_exception_ports(
+ 		case EXCEPTION_STATE:
+ 		case EXCEPTION_STATE_IDENTITY:
+ 			break;
++		case EXCEPTION_IDENTITY_PROTECTED:
++			if (!(new_behavior & MACH_EXCEPTION_CODES)) {
++				return KERN_INVALID_ARGUMENT;
++			}
++			break;
+ 
+ 		default:
+ 			return KERN_INVALID_ARGUMENT;
+diff --git a/duct-tape/xnu/osfmk/kern/exception.c b/duct-tape/xnu/osfmk/kern/exception.c
+--- a/duct-tape/xnu/osfmk/kern/exception.c
++++ b/duct-tape/xnu/osfmk/kern/exception.c
+@@ -78,6 +78,7 @@
+ 
+ #include <kern/ipc_tt.h>
+ #include <kern/task.h>
++#include <kern/task_ident.h>
+ #include <kern/thread.h>
+ #include <kern/processor.h>
+ #include <kern/sched.h>
+@@ -257,6 +258,23 @@ exception_deliver(
+ 	}
+ #endif
+ 
++	if (behavior == EXCEPTION_IDENTITY_PROTECTED) {
++		task_id_token_t token = TASK_ID_TOKEN_NULL;
++		if (!code64) {
++			kr = KERN_INVALID_ARGUMENT;
++			goto out_release_right;
++		}
++		kr = task_create_identity_token(task, &token);
++		if (kr == KERN_SUCCESS) {
++			/* The conversion consumes the token. MIG copies the send right. */
++			ipc_port_t identity = convert_task_id_token_to_port(token);
++			kr = mach_exception_raise_identity_protected(exc_port,
++			    thread_tid(thread), identity, exception, code, codeCnt);
++			ipc_port_release_send(identity);
++		}
++		goto out_release_right;
++	}
++
+ 	if (behavior != EXCEPTION_STATE) {
+ 		task_reference(task);
+ 		task_port = convert_task_to_port(task);
+diff --git a/duct-tape/xnu/osfmk/kern/ux_handler.c b/duct-tape/xnu/osfmk/kern/ux_handler.c
+--- a/duct-tape/xnu/osfmk/kern/ux_handler.c
++++ b/duct-tape/xnu/osfmk/kern/ux_handler.c
+@@ -246,6 +246,19 @@
+ 	return KERN_INVALID_ARGUMENT;
+ }
+ 
++/* The UNIX handler only registers EXCEPTION_DEFAULT. It needs thread state. */
++kern_return_t
++catch_mach_exception_raise_identity_protected(
++	__unused mach_port_t exception_port,
++	__unused uint64_t thread_id,
++	__unused mach_port_t task_token,
++	__unused exception_type_t exception,
++	__unused mach_exception_data_t code,
++	__unused mach_msg_type_number_t codeCnt)
++{
++	return KERN_INVALID_ARGUMENT;
++}
++
+ kern_return_t
+ catch_mach_exception_raise_state_identity(
+ 	__unused mach_port_t                   exception_port,

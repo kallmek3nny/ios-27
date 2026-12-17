@@ -1,0 +1,64 @@
+diff --git a/duct-tape/include/darlingserver/duct-tape.h b/duct-tape/include/darlingserver/duct-tape.h
+--- a/duct-tape/include/darlingserver/duct-tape.h
++++ b/duct-tape/include/darlingserver/duct-tape.h
+@@ -113,6 +113,7 @@
+ void dtape_task_release(dtape_task_t* task);
+ void dtape_task_dying(dtape_task_t* task);
+ void dtape_task_set_dyld_info(dtape_task_t* task, uint64_t address, uint64_t length);
++uint32_t dtape_task_pidversion(const dtape_task_t* task);
+ void dtape_task_set_sigexc_enabled(dtape_task_t* task, bool enabled);
+ bool dtape_task_try_resume(dtape_task_t* task);
+ 
+diff --git a/duct-tape/src/task.c b/duct-tape/src/task.c
+--- a/duct-tape/src/task.c
++++ b/duct-tape/src/task.c
+@@ -271,6 +271,10 @@
+ 	}
+ 	task_unlock(&task->xnu_task);
+ };
++
++uint32_t dtape_task_pidversion(const dtape_task_t* task) {
++	return task->xnu_task.audit_token.val[7];
++}
+ 
+ void dtape_task_retain(dtape_task_t* task) {
+ 	task_reference(&task->xnu_task);
+diff --git a/scripts/generate-rpc-wrappers.py b/scripts/generate-rpc-wrappers.py
+--- a/scripts/generate-rpc-wrappers.py
++++ b/scripts/generate-rpc-wrappers.py
+@@ -837,4 +837,11 @@
+ 	], []),
++
++	# Return the same process generation carried by Mach audit tokens.
++	('get_process_pidversion', [
++		('pid', 'int32_t'),
++	], [
++		('pidversion', 'uint32_t'),
++	]),
+ ]
+ 
+ ALLOWED_PRIVATE_TYPES = [
+diff --git a/src/call.cpp b/src/call.cpp
+--- a/src/call.cpp
++++ b/src/call.cpp
+@@ -1534,6 +1534,20 @@
+ 	_sendReply(code);
+ };
+ 
++void DarlingServer::Call::GetProcessPidversion::processCall() {
++	int code = ESRCH;
++	uint32_t pidversion = 0;
++	if (auto entry = processRegistry().lookupEntryByNSID(_body.pid)) {
++		auto& process = *entry;
++		std::shared_lock lock(process->_rwlock);
++		if (!process->_dead) {
++			pidversion = dtape_task_pidversion(process->_dtapeTask);
++			code = 0;
++		}
++	}
++	_sendReply(code, pidversion);
++};
++
+ void DarlingServer::Call::GetExecutablePath::processCall() {
+ 	int code = 0;
+ 	uint64_t fullLength;

@@ -1,0 +1,44 @@
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/mman.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/mman.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/mman.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/mman.c
+@@ -140,9 +140,38 @@
+ 
+ long sys_mincore(void* addr, unsigned long len, unsigned char* vec)
+ {
+-	int ret;
++	uintptr_t page_size = (uintptr_t)vm_page_size;
++	if (page_size == 0)
++		page_size = 4096;
+ 
+-	ret = LINUX_SYSCALL3(__NR_mincore, addr, len, vec);
++	if (len == 0)
++		return 0;
++
++	uintptr_t start = (uintptr_t)addr;
++	uintptr_t aligned = start & ~(page_size - 1);
++	unsigned long offset = (unsigned long)(start - aligned);
++	if (len > (unsigned long)-1 - offset)
++		return -EINVAL;
++	unsigned long adj_len = len + offset;
++
++	/*
++	 * Darwin's mincore() truncates unaligned start addresses down to a page
++	 * boundary, whereas Linux's mincore(2) rejects unaligned addresses with
++	 * EINVAL. Guard against 1-byte caller vec overrun when a small unaligned
++	 * range straddles a host page boundary.
++	 */
++	unsigned long host_pages = (adj_len + page_size - 1) / page_size;
++	unsigned long caller_pages = (len + page_size - 1) / page_size;
++	if (host_pages > caller_pages && host_pages <= 2) {
++		unsigned char tmp[2] = {0, 0};
++		int ret = LINUX_SYSCALL3(__NR_mincore, (void*)aligned, adj_len, tmp);
++		if (ret < 0)
++			return errno_linux_to_bsd(ret);
++		vec[0] = tmp[0] | tmp[1];
++		return 0;
++	}
++
++	int ret = LINUX_SYSCALL3(__NR_mincore, (void*)aligned, adj_len, vec);
+ 	if (ret < 0)
+ 		ret = errno_linux_to_bsd(ret);
+ 

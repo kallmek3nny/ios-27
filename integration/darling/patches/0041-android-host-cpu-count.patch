@@ -1,0 +1,56 @@
+--- a/duct-tape/src/host.c
++++ b/duct-tape/src/host.c
+@@ -25,10 +25,10 @@
+ };
+ int sysinfo(struct sysinfo *info);
+ 
+-// Linux sysconf
+-long sysconf(int name);
+-#define _SC_NPROCESSORS_CONF 83
+-#define _SC_NPROCESSORS_ONLN 84
++// Host libc APIs. This file uses XNU headers, and sysconf selectors differ
++// between glibc and Bionic.
++int get_nprocs_conf(void);
++int get_nprocs(void);
+ int getpagesize(void);
+ 
+ // XNU's default timeshare quantum (std_quantum_us is 10 ms)
+@@ -109,7 +109,8 @@
+ 
+ static void cache_core_count(void* context) {
+ 	uint32_t* cached_core_count = context;
+-	*cached_core_count = count_online_cores(sysconf(_SC_NPROCESSORS_CONF));
++	int configured_cpus = get_nprocs_conf();
++	*cached_core_count = configured_cpus > 0 ? count_online_cores(configured_cpus) : 0;
+ };
+ 
+ static void cache_sysinfo(void* context) {
+@@ -167,8 +168,8 @@
+ #else
+ 			#error Unknown CPU type
+ #endif
+-			basic_info->max_cpus = sysconf(_SC_NPROCESSORS_CONF);
+-			basic_info->avail_cpus = sysconf(_SC_NPROCESSORS_ONLN);
++			basic_info->max_cpus = get_nprocs_conf();
++			basic_info->avail_cpus = get_nprocs();
+ 
+ 			// if there's room for the modern structure, fill in some additional info
+ 			if (*count >= HOST_BASIC_INFO_COUNT) {
+@@ -448,7 +449,7 @@
+ 			memset(load_info, 0, sizeof(*load_info));
+ 
+ 			// Linux load averages are fixed-point with 16 fractional bits; XNU's are scaled by LOAD_SCALE
+-			cpus = sysconf(_SC_NPROCESSORS_ONLN);
++			cpus = get_nprocs();
+ 			if (cpus < 1) {
+ 				cpus = 1;
+ 			}
+@@ -491,7 +492,7 @@
+ 
+ 			if (!linux_cpu_ticks(ticks)) {
+ 				// no per-state times: report every CPU idle since boot, so that totals still advance
+-				long cpus = sysconf(_SC_NPROCESSORS_ONLN);
++				long cpus = get_nprocs();
+ 
+ 				libsimple_once(&once_token, cache_sysinfo, &cached_sysinfo);
+ 				struct sysinfo current;

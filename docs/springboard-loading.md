@@ -12,7 +12,7 @@ this change does not add a SpringBoard launch button or install anything.
 ## Verified real-input result
 
 Host: WSL x86_64, 4096-byte host pages; selected mapping granule 16384 bytes.
-Inputs: existing external `C:/Users/Kentl/Downloads/ios27-runtime-inputs`,
+Inputs: existing external `C:/Users/user/Downloads/ios27-runtime-inputs`,
 Simulator 27.0 / build 24A434. No new download was needed.
 
 | Check | Result |
@@ -94,7 +94,7 @@ On Windows, validate and plan only:
 
 ```powershell
 python tools/springboard-load.py `
-  --input-root C:/Users/Kentl/Downloads/ios27-runtime-inputs `
+  --input-root C:/Users/user/Downloads/ios27-runtime-inputs `
   --weak-policy load-order
 ```
 
@@ -102,7 +102,7 @@ On native 64-bit Linux/WSL, actually map, verify, then release the data:
 
 ```sh
 timeout 600s python3 tools/springboard-load.py \
-  --input-root /mnt/c/Users/Kentl/Downloads/ios27-runtime-inputs \
+  --input-root /mnt/c/Users/user/Downloads/ios27-runtime-inputs \
   --weak-policy load-order --map --verbose
 ```
 

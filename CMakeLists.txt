@@ -5,11 +5,13 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
-add_library(ios27_core STATIC src/macho.c src/runner.c src/process.c src/service_bindings.c src/darwin_probe.c src/inventory.c src/dyld_paths.c src/exports.c src/binds.c src/chained.c src/images.c src/initializers.c src/mach_ipc.c src/mach_v2.c src/mach_guest.c src/darwin_mach_abi.c src/darwin_object.c src/darwin_branch26.c src/darwin_got.c src/codesign.c)
+add_library(ios27_core STATIC src/macho.c src/runner.c src/process.c src/service_bindings.c src/darwin_probe.c src/inventory.c src/dyld_paths.c src/exports.c src/binds.c src/chained.c src/images.c src/initializers.c src/mach_ipc.c src/mach_v2.c src/mach_guest.c src/darwin_mach_abi.c src/darwin_object.c src/darwin_branch26.c src/darwin_got.c src/codesign.c src/arm64e_auth.c src/dyld_cache.c src/dyld_cache_exports.c)
 target_include_directories(ios27_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(ios27_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(ios27_core PRIVATE -Wall -Wextra -Werror -Wpedantic)
 
-add_executable(ios27 src/main.c)
+add_executable(ios27 src/main.c src/cache_cli.c)
+target_include_directories(ios27 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(ios27 PRIVATE ios27_core)
 
 add_executable(codesign-census tools/codesign-census.c)
@@ -137,6 +139,15 @@ if(IOS27_BUILD_TESTS)
     target_link_libraries(test_chained PRIVATE ios27_core)
     target_compile_options(test_chained PRIVATE -Wall -Wextra -Werror -Wpedantic)
     add_test(NAME dyld-chained-fixups COMMAND test_chained)
+    # Phase 27c: arm64e chained pointer formats with process-key signing.
+    add_executable(test_chained_arm64e tests/test_chained_arm64e.c)
+    target_link_libraries(test_chained_arm64e PRIVATE ios27_core)
+    target_compile_options(test_chained_arm64e PRIVATE -Wall -Wextra -Werror -Wpedantic)
+    add_test(NAME dyld-chained-arm64e COMMAND test_chained_arm64e)
+    add_test(NAME dyld-chained-arm64e-native COMMAND test_chained_arm64e --native)
+    set_tests_properties(dyld-chained-arm64e dyld-chained-arm64e-native PROPERTIES TIMEOUT 60)
+    set_tests_properties(dyld-chained-arm64e-native PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS "native-arm64;arm64e")
 
     add_executable(test_images tests/test_images.c)
     target_link_libraries(test_images PRIVATE ios27_core)
@@ -242,6 +253,59 @@ if(IOS27_BUILD_TESTS)
     add_test(NAME compiled-darwin-got-load COMMAND test_compiled_darwin_got
              "${IOS27_DARWIN_DATA_CONSUMER}" "${IOS27_DARWIN_DATA_PROVIDER}")
 
+    # Phase 27a: genuine Clang arm64e MH_OBJECTs with
+    # ARM64_RELOC_AUTHENTICATED_POINTER slots. Upstream Clang gained
+    # -fptrauth-calls in release 19; older compilers cannot produce them.
+    find_program(IOS27_ARM64E_CLANG NAMES clang-21 clang-20 clang-19 clang)
+    set(IOS27_ARM64E_OK FALSE)
+    if(IOS27_ARM64E_CLANG)
+        execute_process(
+            COMMAND timeout 30s "${IOS27_ARM64E_CLANG}" --target=arm64e-apple-macos14
+                -fptrauth-calls -fptrauth-returns -fptrauth-intrinsics
+                -ffreestanding -fsyntax-only -x c -
+            INPUT_FILE /dev/null RESULT_VARIABLE ios27_arm64e_probe
+            OUTPUT_QUIET ERROR_QUIET)
+        if(ios27_arm64e_probe EQUAL 0)
+            set(IOS27_ARM64E_OK TRUE)
+        endif()
+    endif()
+    if(IOS27_ARM64E_OK)
+        message(STATUS "Phase27a: arm64e ptrauth fixtures via ${IOS27_ARM64E_CLANG}")
+        set(IOS27_ARM64E_FLAGS --target=arm64e-apple-macos14
+            -ffreestanding -fno-builtin -fno-stack-protector
+            -fno-unwind-tables -fno-asynchronous-unwind-tables -O2
+            -fptrauth-calls -fptrauth-returns -fptrauth-intrinsics)
+        set(IOS27_ARM64E_OBJECTS)
+        foreach(part IN ITEMS consumer provider)
+            set(object "${CMAKE_CURRENT_BINARY_DIR}/phase27a-arm64e-${part}.o")
+            add_custom_command(
+                OUTPUT "${object}"
+                COMMAND timeout 30s "${IOS27_ARM64E_CLANG}" ${IOS27_ARM64E_FLAGS}
+                        -c "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/phase27a-arm64e-${part}.c"
+                        -o "${object}"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/phase27a-arm64e-${part}.c"
+                VERBATIM
+                COMMENT "Compile SDK-free arm64e ptrauth fixture (${part})")
+            list(APPEND IOS27_ARM64E_OBJECTS "${object}")
+        endforeach()
+        add_custom_target(ios27_arm64e_objects ALL DEPENDS ${IOS27_ARM64E_OBJECTS})
+        add_executable(test_arm64e_auth tests/test_arm64e_auth.c)
+        target_link_libraries(test_arm64e_auth PRIVATE ios27_core)
+        target_compile_options(test_arm64e_auth PRIVATE -Wall -Wextra -Werror -Wpedantic)
+        add_dependencies(test_arm64e_auth ios27_arm64e_objects ios27_compiled_darwin_got_objects)
+        add_test(NAME arm64e-auth-relocations COMMAND test_arm64e_auth
+                 ${IOS27_ARM64E_OBJECTS}
+                 "${IOS27_DARWIN_DATA_CONSUMER}" "${IOS27_DARWIN_DATA_PROVIDER}")
+        add_test(NAME arm64e-pac-native COMMAND test_arm64e_auth
+                 ${IOS27_ARM64E_OBJECTS}
+                 "${IOS27_DARWIN_DATA_CONSUMER}" "${IOS27_DARWIN_DATA_PROVIDER}" --native)
+        set_tests_properties(arm64e-auth-relocations arm64e-pac-native PROPERTIES TIMEOUT 60)
+        set_tests_properties(arm64e-pac-native PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS "native-arm64;arm64e")
+    else()
+        message(STATUS "Phase27a: skipped, no Clang >= 19 with arm64e -fptrauth-calls")
+    endif()
+
     # N t-ffb060: fixed-seed truncation and mutation sweep over the four
     # Darwin MH_OBJECT inspectors, fed by the genuine fixtures built above.
     add_executable(test_darwin_inspect_mutations tests/test_darwin_inspect_mutations.c)
@@ -262,6 +326,27 @@ if(IOS27_BUILD_TESTS)
         set(IOS27_DARWIN_LD64_LLD "none")
     endif()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    # Phase 27b: bounded dyld shared cache reader and slide-info rebaser.
+    add_executable(test_dyld_cache tests/test_dyld_cache.c)
+    target_link_libraries(test_dyld_cache PRIVATE ios27_core ios27_platform_memory)
+    target_compile_options(test_dyld_cache PRIVATE -Wall -Wextra -Werror -Wpedantic)
+    add_test(NAME dyld-shared-cache COMMAND test_dyld_cache)
+    set_tests_properties(dyld-shared-cache PROPERTIES TIMEOUT 120)
+    add_test(NAME dyld-shared-cache-crosscheck
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dyld_cache_crosscheck.py"
+            "--runner=${CMAKE_CROSSCOMPILING_EMULATOR}"
+            --fixture-tool "$<TARGET_FILE:test_dyld_cache>"
+            --ios27 "$<TARGET_FILE:ios27>"
+            --audit "${CMAKE_CURRENT_SOURCE_DIR}/tools/apple-cache-audit.py")
+    set_tests_properties(dyld-shared-cache-crosscheck PROPERTIES TIMEOUT 60)
+    # Phase 27l: C import census vs the Python resolver on real Simulator
+    # inputs. Skips (77) unless IOS27_RUNTIME_INPUTS names the input directory.
+    add_test(NAME cache-import-census-real
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/cache-import-census.py"
+            --ios27 "$<TARGET_FILE:ios27>" --inputs-env IOS27_RUNTIME_INPUTS)
+    set_tests_properties(cache-import-census-real PROPERTIES
+        TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS "real-inputs")
     add_test(NAME apple-runtime-source-validation
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_apple_runtime_source.py")
     add_test(NAME apple-cache-audit

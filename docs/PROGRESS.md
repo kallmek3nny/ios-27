@@ -9,7 +9,7 @@ snapshot: 2026-10-29 · baseline: `d324a591aa92`
 | capability | documented gates | gate coverage |
 | --- | ---: | ---: |
 | mach-o and native arm64 | 6/8 | 75.0% |
-| dyld and image loading | 6/9 | 66.7% |
+| dyld and image loading | 20/24 | 83.3% |
 | mach ipc and darwin calls | 5/8 | 62.5% |
 | objective-c swift and system libraries | 10/14 | 71.4% |
 | apple graphics and liquid glass | 0/4 | 0.0% |
@@ -43,7 +43,22 @@ snapshot: 2026-10-29 · baseline: `d324a591aa92`
 - [x] limited unauthenticated chained fixups ([evidence](../docs/phase16b-chained-import-addend-validation.md))
 - [x] linked cross-image dylib fixture ([evidence](../docs/phase17b-linked-multiimage.md))
 - [ ] dyld shared cache and closures
+- [x] bounded C dyld shared cache reader and slide-info v2/v3/v5 rebasing, cross-checked against the Python audit (phase27b) ([evidence](../docs/phase27b-dyld-shared-cache.md))
+- [x] native C dyld cache mapping at fixed addresses with in-place slide, no executable pages, /proc/self/maps verified (phase27d) ([evidence](../docs/phase27d-cache-mapping.md))
+- [x] C export-trie lookup and dyld-style re-export symbol resolution across cached images, cross-checked against the Python resolver (phase27e) ([evidence](../docs/phase27e-cache-exports.md))
+- [x] standalone image chained imports bound to slid dyld cache addresses through cached reexports, all-or-nothing, cross-checked against the Python bind census (phase27f) ([evidence](../docs/phase27f-cache-binding.md))
+- [x] C binder detects and refuses imports resolving into zero-filled simulator host-library code, matching the Python audit classification (phase27g) ([evidence](../docs/phase27g-host-placeholders.md))
+- [x] arm64e authenticated chained binds against the dyld cache signed with process keys, and bound addresses verified inside the live non-executable cache mapping (phase27h) ([evidence](../docs/phase27h-signed-live-binding.md))
+- [x] self, main-executable, flat and weak-coalesced lookup ordinals bound against the client and its cached dependencies (phase27i) ([evidence](../docs/phase27i-special-ordinals.md))
+- [x] thread-local chained imports bound to slid __thread_vars TLV descriptors, descriptor placement enforced; TLV runtime not implemented (phase27j) ([evidence](../docs/phase27j-tlv-binds.md))
+- [x] standalone client loaded beside the live dyld cache mapping with all chained fixups applied at its runtime base, exec withheld, /proc/self/maps verified (phase27k) ([evidence](../docs/phase27k-client-load.md))
+- [x] uncapped C import census sharing the binder's resolution rules, cross-checked against the Python resolver; real-input comparison tool and opt-in CTest (phase27l) ([evidence](../docs/phase27l-import-census.md))
+- [x] uncapped chained fixup walk and all-or-nothing apply; cache binding and client loading for images past the 256-entry plan, ADDEND64 imports (phase27m) ([evidence](../docs/phase27m-uncapped-binding.md))
+- [x] explicit, validated replacements for host-placeholder imports in the C census and uncapped binder, called through bound slots; CLI coverage probe (phase27n) ([evidence](../docs/phase27n-placeholder-overrides.md))
+- [ ] C import census agrees with the Python resolver on real Simulator SpringBoard inputs
 - [ ] arm64e authenticated fixups and abi
+- [x] compiler-produced arm64e authenticated pointer relocations with transactional process-key signing (phase27a) ([evidence](../docs/phase27a-arm64e-pac.md))
+- [x] arm64e chained fixup formats ARM64E/USERLAND/USERLAND24 decoded and applied with process-key signing on synthetic images (phase27c) ([evidence](../docs/phase27c-arm64e-chained-fixups.md))
 - [ ] general real ios framework loading
 - [x] special ordinal bindings and dependency finalization plan ([evidence](../src/images.c))
 

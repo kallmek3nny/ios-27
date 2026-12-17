@@ -1,0 +1,32 @@
+diff --git a/duct-tape/src/memory.c b/duct-tape/src/memory.c
+--- a/duct-tape/src/memory.c
++++ b/duct-tape/src/memory.c
+@@ -1482,9 +1482,16 @@ static kern_return_t mach_vm_remap_external_shared(vm_map_t target_map, mach_vm_of
+ 	(void)mask;
+ 	(void)inheritance;
+ 
+-	uintptr_t end_memaddr = mach_vm_round_page(memory_address + size);
+-	uintptr_t start_memaddr = mach_vm_trunc_page(memory_address);
++	// Anonymous guest mmap and the file mapping hooks use host pages. The XNU
++	// build can use a larger PAGE_MASK, moving the first byte of a remap and
++	// replacing unrelated pages on both sides of the requested range.
++	const uintptr_t page_mask = (uintptr_t)getpagesize() - 1;
++	if (!size || memory_address > UINTPTR_MAX - size || memory_address + size > UINTPTR_MAX - page_mask) {
++		return KERN_INVALID_ARGUMENT;
++	}
++	uintptr_t end_memaddr = (memory_address + size + page_mask) & ~page_mask;
++	uintptr_t start_memaddr = memory_address & ~page_mask;
+ 	size_t map_size = end_memaddr - start_memaddr;
+-	if (map_size == 0) {
++	if (!(flags & VM_FLAGS_ANYWHERE) && (*address & ~page_mask) > UINTPTR_MAX - map_size) {
+ 		return KERN_INVALID_ARGUMENT;
+ 	}
+@@ -1658,7 +1665,7 @@ static kern_return_t mach_vm_remap_external_shared(vm_map_t target_map, mach_vm_of
+ 		target_reserved = true;
+ 		overwrite = true;
+ 	} else {
+-		target_addr = mach_vm_trunc_page(*address);
++		target_addr = *address & ~page_mask;
+ 	}
+ 
+ 	dtape_memory_flags_t dst_flags = dtape_memory_flag_fixed;

@@ -1,5 +1,6 @@
 #include "ios27/darwin_branch26.h"
 #include "ios27/macho.h"
+#include "darwin_link_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -570,13 +571,31 @@ int ios27_darwin_link_objects(const ios27_darwin_link_input *inputs,
                               uintptr_t base, size_t page,
                               ios27_darwin_link_layout *layout,
                               char *error, size_t cap) {
+    return ios27_darwin_link_objects_impl(inputs, count, entry_name, output,
+                                          capacity, base, page, layout, NULL,
+                                          error, cap);
+}
+
+/* Phase 27a: auth != NULL selects arm64e objects. AUTHENTICATED_POINTER
+ * slots are linked as UNSIGNED pointers and described in *auth; signing is
+ * a separate, later step (src/arm64e_auth.c). auth == NULL keeps the exact
+ * phase 19d arm64 contract, which still rejects every PAC relocation. */
+int ios27_darwin_link_objects_impl(const ios27_darwin_link_input *inputs,
+                                   size_t count, const char *entry_name,
+                                   uint8_t *output, size_t capacity,
+                                   uintptr_t base, size_t page,
+                                   ios27_darwin_link_layout *layout,
+                                   ios27_arm64e_auth_plan *auth,
+                                   char *error, size_t cap) {
     link_object objs[LINK_MAX_OBJECTS] = {{0}};
     link_section *sections = NULL;
     link_slot *slots = NULL;
+    ios27_arm64e_auth_plan *pending = NULL;
     size_t nsections = 0u, nslots = 0u, used = 0u, rx = 0u, ro = 0u;
     size_t total = 0u, entry = 0u, found_entry = 0u;
     uint8_t *stage = NULL;
     int status = -1;
+    if (auth) auth->count = 0u;
     if (!layout || !inputs || !output || !entry_name || !*entry_name ||
         count < 2u || count > LINK_MAX_OBJECTS ||
         (page != 4096u && page != 16384u) ||
@@ -585,7 +604,8 @@ int ios27_darwin_link_objects(const ios27_darwin_link_input *inputs,
     memset(layout, 0, sizeof(*layout));
     sections = calloc(LINK_MAX_SECTIONS, sizeof(*sections));
     slots = calloc(LINK_MAX_SLOTS, sizeof(*slots));
-    if (!sections || !slots) {
+    if (auth) pending = calloc(1u, sizeof(*pending));
+    if (!sections || !slots || (auth && !pending)) {
         bad(error, cap, "link metadata allocation failed");
         goto done;
     }
@@ -600,7 +620,8 @@ int ios27_darwin_link_objects(const ios27_darwin_link_input *inputs,
                               &info, error, cap))
             goto done;
         if (info.filetype != MH_OBJECT ||
-            (info.cpusubtype & 0xffu) != 0u ||
+            (auth ? info.cpusubtype != LINK_ARM64E_SUBTYPE_ABI0
+                  : (info.cpusubtype & 0xffu) != 0u) ||
             info.platform != PLATFORM_MACOS ||
             info.has_dylibs || info.needs_dyld || info.has_main ||
             info.encrypted || info.has_fixups || info.unsupported_required) {
@@ -647,7 +668,9 @@ int ios27_darwin_link_objects(const ios27_darwin_link_input *inputs,
                                link_named(s + 16u, "__TEXT") && !v->zero) {
                         v->region = 1u;
                     } else if ((link_named(s, "__data") && !v->zero) ||
-                               (link_named(s, "__bss") && v->zero)) {
+                               (link_named(s, "__bss") && v->zero) ||
+                               (auth && link_named(s, "__const") &&
+                                link_named(s + 16u, "__DATA") && !v->zero)) {
                         if (!link_named(s + 16u, "__DATA")) {
                             bad(error, cap, "unsupported data segment");
                             goto done;
@@ -825,6 +848,33 @@ int ios27_darwin_link_objects(const ios27_darwin_link_input *inputs,
                 op->addend = sext32(symbol, 24u);
                 continue;
             }
+            if (type == RELOC_AUTH_POINTER && auth) {
+                ios27_arm64e_auth_fields fields;
+                ios27_arm64e_sign_request *req;
+                if (s->region != 2u || s->zero || op->length != 3u ||
+                    op->pcrel || (op->offset & 7u) ||
+                    (uint64_t)op->offset + 8u > s->bytes ||
+                    (j && (rd32(r - 4u) >> 28u) == RELOC_ADDEND) ||
+                    ios27_arm64e_decode_object_slot(
+                        rd64(file + s->fileoff + op->offset), &fields)) {
+                    bad(error, cap, "invalid arm64e authenticated pointer");
+                    free(ops);
+                    goto done;
+                }
+                if (pending->count == IOS27_ARM64E_MAX_AUTH) {
+                    bad(error, cap, "too many arm64e authenticated pointers");
+                    free(ops);
+                    goto done;
+                }
+                req = &pending->requests[pending->count++];
+                req->offset = s->output_offset + op->offset;
+                req->auth = fields;
+                /* Implicit addend moves out of the slot; the batch engine
+                 * then performs an ordinary bounded UNSIGNED write. */
+                write64(stage + s->output_offset + op->offset, 0u);
+                op->type = RELOC_UNSIGNED;
+                op->addend = fields.addend;
+            }
             if (type == RELOC_GOT_PAGE21 || type == RELOC_GOT_PAGEOFF12) {
                 size_t k;
                 for (k = 0u; k < nslots; ++k)
@@ -876,7 +926,19 @@ int ios27_darwin_link_objects(const ios27_darwin_link_input *inputs,
         bad(error, cap, "requested Darwin entry symbol not exported");
         goto done;
     }
+    if (auth) {
+        for (size_t i = 0u; i < pending->count; ++i) {
+            ios27_arm64e_sign_request *req = &pending->requests[i];
+            req->target = rd64(stage + req->offset);
+            if (req->target < (uint64_t)base ||
+                req->target - (uint64_t)base >= total) {
+                bad(error, cap, "arm64e authenticated target outside image");
+                goto done;
+            }
+        }
+    }
     memcpy(output, stage, total);
+    if (auth) memcpy(auth, pending, sizeof(*pending));
     layout->image_bytes = total;
     layout->rx_bytes = rx;
     layout->ro_bytes = ro;
@@ -888,6 +950,7 @@ int ios27_darwin_link_objects(const ios27_darwin_link_input *inputs,
 layout_error:
     bad(error, cap, "Darwin section layout overflow");
 done:
+    free(pending);
     free(stage);
     free(slots);
     free(sections);
