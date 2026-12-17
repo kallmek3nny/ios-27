@@ -49,9 +49,9 @@ these percentages count tracked components touched by an active source PR or a r
 
 | layer | components with source changes | tracked components | recently touched |
 | --- | ---: | ---: | ---: |
-| system libraries / api targets | 4 | 13 | 30.8% |
+| system libraries / api targets | 3 | 13 | 23.1% |
 | darwin runtime / native compatibility | 5 | 6 | 83.3% |
-| apple ui / android integration | 3 | 8 | 37.5% |
+| apple ui / android integration | 0 | 8 | 0.0% |
 
 ## merged main and incoming work
 
@@ -60,31 +60,27 @@ confirmed evidence is drawn only from merged main. the [live provenance snapshot
 main source: `2674b2b42c0b`
 
 - [PR #126](https://github.com/kallmek3nny/ios-27/pull/126) · incoming, not counted
-- [PR #128](https://github.com/kallmek3nny/ios-27/pull/128) · incoming, not counted
-- [PR #112](https://github.com/kallmek3nny/ios-27/pull/112) · incoming, not counted
-- [PR #109](https://github.com/kallmek3nny/ios-27/pull/109) · incoming, not counted
-- [PR #111](https://github.com/kallmek3nny/ios-27/pull/111) · incoming, not counted
-- [PR #108](https://github.com/kallmek3nny/ios-27/pull/108) · incoming, not counted
-- [PR #110](https://github.com/kallmek3nny/ios-27/pull/110) · incoming, not counted
-- [PR #105](https://github.com/kallmek3nny/ios-27/pull/105) · incoming, not counted
+- [PR #94](https://github.com/kallmek3nny/ios-27/pull/94) · incoming, not counted
+- [PR #95](https://github.com/kallmek3nny/ios-27/pull/95) · incoming, not counted
+- [PR #93](https://github.com/kallmek3nny/ios-27/pull/93) · incoming, not counted
+- [PR #92](https://github.com/kallmek3nny/ios-27/pull/92) · incoming, not counted
+- [PR #87](https://github.com/kallmek3nny/ios-27/pull/87) · incoming, not counted
+- [PR #83](https://github.com/kallmek3nny/ios-27/pull/83) · incoming, not counted
+- [PR #85](https://github.com/kallmek3nny/ios-27/pull/85) · incoming, not counted
 
 ## parsed branch diffs (provisional, not merged)
 
 the purple dashed outlines identify components with new source or test changes on tracked agent branches. they do not increase verified compatibility percentages.
 
-[Live branch diff inventory and CI evidence](BRANCHES.md) · 32 active candidate(s) with recognized code changes.
+[Live branch diff inventory and CI evidence](BRANCHES.md) · 15 active candidate(s) with recognized code changes.
 
-- **libsystem_c / libc**: 1 unmerged candidate branch(es), not counted
 - **libsystem_pthread**: 6 unmerged candidate branch(es), not counted
-- **mach-o parser and native loader**: 3 unmerged candidate branch(es), not counted
-- **dyld / image graph**: 6 unmerged candidate branch(es), not counted
+- **mach-o parser and native loader**: 2 unmerged candidate branch(es), not counted
+- **dyld / image graph**: 3 unmerged candidate branch(es), not counted
 - **mach ipc model**: 1 unmerged candidate branch(es), not counted
-- **bsd syscall boundary**: 4 unmerged candidate branch(es), not counted
+- **bsd syscall boundary**: 2 unmerged candidate branch(es), not counted
 - **guest security / isolation**: 1 unmerged candidate branch(es), not counted
-- **CoreAnimation / compositor**: 1 unmerged candidate branch(es), not counted
-- **Metal / IOSurface / gpu**: 1 unmerged candidate branch(es), not counted
-- **Android host integration**: 1 unmerged candidate branch(es), not counted
-- **ObjC host prototype (not Apple libobjc)**: 7 unmerged candidate branch(es), not counted
+- **ObjC host prototype (not Apple libobjc)**: 1 unmerged candidate branch(es), not counted
 - **libSystem guest model (not dylib)**: 1 unmerged candidate branch(es), not counted
 
 ## recently merged source changes awaiting audit

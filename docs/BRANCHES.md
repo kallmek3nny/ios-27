@@ -4,136 +4,25 @@
 
 **purple dashed = active unmerged branch; blue solid = recently merged source awaiting compatibility audit.** neither is a verified Apple ABI function or application. the verified green/amber counts remain strictly controlled by reviewed main catalogs.
 
-candidate branches with mapped changes: **32** · audited base: `2674b2b42c0b`
+candidate branches with mapped changes: **15** · audited base: `2674b2b42c0b`
 
 ### [codex/cpu-limit-expiry](https://github.com/kallmek3nny/ios-27/pull/126)
 
-head: `d7eafea02e05` · ci: **passing_checks** · unmerged, not credited.
+head: `12876c0cefc9` · ci: **passing_checks** · unmerged, not credited.
 
-- **dyld / image graph**: 2 source files, 0 test/fixture files, +30/-0 lines
-  - candidate declarations: `ios27_chained_static_plan`, `ios27_images_run_contained`
+- **dyld / image graph**: 3 source files, 0 test/fixture files, +722/-0 lines
+  - candidate declarations: `ios27_cache_bind_apply`, `ios27_cache_bind_apply_signed`, `ios27_cache_bind_check_mapped`, `ios27_cache_bind_image`, `ios27_cache_bind_image_with`, `ios27_cache_bind_plan`, `ios27_cache_bind_plan_at`, `ios27_cache_bind_resolver`, `ios27_cache_client_load`, `ios27_cache_client_unload`, `ios27_cache_find_image`, `ios27_cache_host_placeholders`
 - **libSystem guest model (not dylib)**: 1 source files, 0 test/fixture files, +4/-2 lines
-- **mach-o parser and native loader**: 2 source files, 0 test/fixture files, +8/-1 lines
-- **unclassified**: 6 source files, 0 test/fixture files, +275/-0 lines
-  - candidate declarations: `ios27_codesign_parse`, `ios27_initializers_inspect`, `ios27_service_binding_inspect`
-
-### [agent/phase27a-objc-integrated-startup-20261105](https://github.com/kallmek3nny/ios-27/pull/128)
-
-head: `f416b9d16b2f` · ci: **passing_checks** · unmerged, not credited.
-
-- **unclassified**: 2 source files, 3 test/fixture files, +739/-0 lines
-  - candidate declarations: `ios27_phase27a_launch`
-
-### [phase26e-android-host-scenes-input](https://github.com/kallmek3nny/ios-27/pull/112)
-
-head: `63310d737d10` · ci: **passing_checks** · unmerged, not credited.
-
-- **Android host integration**: 4 source files, 1 test/fixture files, +1173/-0 lines
-
-### [phase26a-native-libc-abi](https://github.com/kallmek3nny/ios-27/pull/109)
-
-head: `c710a3bdcb12` · ci: **passing_checks** · unmerged, not credited.
-
-- **libsystem_c / libc**: 2 source files, 5 test/fixture files, +943/-0 lines
-  - candidate declarations: `ios27_26a_calloc`, `ios27_26a_free`, `ios27_26a_getenv`, `ios27_26a_last_error`, `ios27_26a_live_bytes`, `ios27_26a_malloc`, `ios27_26a_memcmp`, `ios27_26a_memcpy`, `ios27_26a_memmove`, `ios27_26a_memset`, `ios27_26a_realloc`, `ios27_26a_setenv`
-
-### [phase26c-headless-graphics-interop-20261030](https://github.com/kallmek3nny/ios-27/pull/111)
-
-head: `90a78d0307fa` · ci: **passing_checks** · unmerged, not credited.
-
-- **Metal / IOSurface / gpu**: 4 source files, 1 test/fixture files, +870/-0 lines
-
-### [phase26d-coreanimation-compositor](https://github.com/kallmek3nny/ios-27/pull/108)
-
-head: `6bdcffce6c7b` · ci: **passing_checks** · unmerged, not credited.
-
-- **CoreAnimation / compositor**: 2 source files, 2 test/fixture files, +927/-0 lines
-
-### [agent/phase26b-bsd-capabilities-20261030](https://github.com/kallmek3nny/ios-27/pull/110)
-
-head: `ab6320cdc916` · ci: **passing_checks** · unmerged, not credited.
-
-- **bsd syscall boundary**: 2 source files, 3 test/fixture files, +718/-0 lines
-  - candidate declarations: `ios27_phase26b_copyin`, `ios27_phase26b_copyout`, `ios27_phase26b_create`, `ios27_phase26b_destroy`, `ios27_phase26b_stop`, `ios27_phase26b_trap`
-
-### [agent/phase25a-objc-linked-metadata-20261030](https://github.com/kallmek3nny/ios-27/pull/105)
-
-head: `a9bcda8e7432` · ci: **passing_checks** · unmerged, not credited.
-
-- **ObjC host prototype (not Apple libobjc)**: 3 source files, 8 test/fixture files, +1098/-0 lines
-  - candidate declarations: `ios27_phase25a_preflight`
-
-### [phase25b-native-objc-dispatch](https://github.com/kallmek3nny/ios-27/pull/106)
-
-head: `99e3678e6241` · ci: **passing_checks** · unmerged, not credited.
-
-- **ObjC host prototype (not Apple libobjc)**: 3 source files, 13 test/fixture files, +1275/-0 lines
-
-### [phase25c-arc-ownership-20261030](https://github.com/kallmek3nny/ios-27/pull/102)
-
-head: `70d7d9826a03` · ci: **passing_checks** · unmerged, not credited.
-
-- **ObjC host prototype (not Apple libobjc)**: 2 source files, 8 test/fixture files, +1179/-0 lines
-  - candidate declarations: `ios27_phase25c_alloc`, `ios27_phase25c_autorelease`, `ios27_phase25c_can_unload`, `ios27_phase25c_create`, `ios27_phase25c_destroy`, `ios27_phase25c_destroy_weak`, `ios27_phase25c_fail_alloc_after`, `ios27_phase25c_get_stats`, `ios27_phase25c_identity`, `ios27_phase25c_load_weak_retained`, `ios27_phase25c_pin`, `ios27_phase25c_pool_pop`
-
-### [agent/phase25e-objc-app-integration-20261030](https://github.com/kallmek3nny/ios-27/pull/103)
-
-head: `ae4bdd578843` · ci: **passing_checks** · unmerged, not credited.
-
-- **ObjC host prototype (not Apple libobjc)**: 0 source files, 4 test/fixture files, +826/-0 lines
-
-### [agent/phase25d-objc-lifecycle-20261030](https://github.com/kallmek3nny/ios-27/pull/104)
-
-head: `7c434d616cf2` · ci: **passing_checks** · unmerged, not credited.
-
-- **ObjC host prototype (not Apple libobjc)**: 2 source files, 12 test/fixture files, +922/-0 lines
-
-### [phase24c-objc2-typed-metadata-dispatch](https://github.com/kallmek3nny/ios-27/pull/100)
-
-head: `4b7fe765e9b8` · ci: **passing_checks** · unmerged, not credited.
-
-- **ObjC host prototype (not Apple libobjc)**: 2 source files, 12 test/fixture files, +847/-0 lines
-
-### [phase24d-darwin-services-20261029](https://github.com/kallmek3nny/ios-27/pull/101)
-
-head: `26cfbfabc081` · ci: **passing_checks** · unmerged, not credited.
-
-- **bsd syscall boundary**: 2 source files, 10 test/fixture files, +954/-0 lines
-  - candidate declarations: `ios27_24d_free`, `ios27_24d_get_stats`, `ios27_24d_memory_protect`, `ios27_24d_memory_read`, `ios27_24d_memory_write`, `ios27_24d_new`, `ios27_24d_poll_dead`, `ios27_24d_port_allocate`, `ios27_24d_port_destroy`, `ios27_24d_port_grant`, `ios27_24d_process_create`, `ios27_24d_process_destroy`
-
-### [agent/phase24b-native-lifecycle-20261029](https://github.com/kallmek3nny/ios-27/pull/99)
-
-head: `f1064a7910d1` · ci: **passing_checks** · unmerged, not credited.
-
-- **dyld / image graph**: 2 source files, 8 test/fixture files, +1315/-0 lines
-  - candidate declarations: `ios27_24b_bind`, `ios27_24b_close`, `ios27_24b_ensure`, `ios27_24b_inspect`, `ios27_24b_open`, `ios27_24b_parse`, `ios27_24b_register`, `ios27_24b_runtime_destroy`, `ios27_24b_runtime_init`
-
-### [phase24a-global-dyld-identity](https://github.com/kallmek3nny/ios-27/pull/97)
-
-head: `982d7575cdc5` · ci: **passing_checks** · unmerged, not credited.
-
-- **dyld / image graph**: 2 source files, 2 test/fixture files, +970/-0 lines
-  - candidate declarations: `ios27_phase24a_close`, `ios27_phase24a_create`, `ios27_phase24a_destroy`, `ios27_phase24a_flat_symbol`, `ios27_phase24a_open`, `ios27_phase24a_refs`, `ios27_phase24a_release`, `ios27_phase24a_stats_read`, `ios27_phase24a_symbol`
-
-### [phase24e-native-application-startup](https://github.com/kallmek3nny/ios-27/pull/98)
-
-head: `872607e045f9` · ci: **passing_checks** · unmerged, not credited.
-
-- **mach-o parser and native loader**: 2 source files, 3 test/fixture files, +1056/-0 lines
-  - candidate declarations: `ios27_24e_enter_main`, `ios27_24e_run`
+- **mach-o parser and native loader**: 2 source files, 0 test/fixture files, +21/-1 lines
+  - candidate declarations: `ios27_inventory_parse_commands`, `ios27_macho_parse_commands`
+- **unclassified**: 7 source files, 0 test/fixture files, +394/-0 lines
+  - candidate declarations: `ios27_arm64e_blend`, `ios27_arm64e_decode_object_slot`, `ios27_arm64e_hw_sign`, `ios27_arm64e_link_objects`, `ios27_arm64e_modifier`, `ios27_arm64e_pac_available`, `ios27_arm64e_sign_image`, `ios27_arm64e_sign_image_with`, `ios27_codesign_parse`, `ios27_initializers_inspect`, `ios27_service_binding_inspect`
 
 ### [phase23c-objc-native-bridge](https://github.com/kallmek3nny/ios-27/pull/94)
 
 head: `f6c0ee963e39` · ci: **passing_checks** · unmerged, not credited.
 
 - **ObjC host prototype (not Apple libobjc)**: 2 source files, 6 test/fixture files, +771/-0 lines
-
-### [agent/phase23b-lifecycle-20261029](https://github.com/kallmek3nny/ios-27/pull/96)
-
-head: `7988310ebdb2` · ci: **passing_checks** · unmerged, not credited.
-
-- **dyld / image graph**: 2 source files, 9 test/fixture files, +1005/-0 lines
-  - candidate declarations: `ios27_23b_add`, `ios27_23b_bind`, `ios27_23b_close`, `ios27_23b_ensure`, `ios27_23b_open`, `ios27_23b_parse`, `ios27_23b_runtime_destroy`, `ios27_23b_runtime_init`, `ios27_23b_snapshot`
 
 ### [phase23d-syscall-mach-bridge-20261029](https://github.com/kallmek3nny/ios-27/pull/95)
 
