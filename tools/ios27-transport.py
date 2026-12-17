@@ -440,6 +440,27 @@ try:
         upload(simshim_path, data)
     if metal:
         expected_mtlvk = (root / 'android-mtlvk.sha256').read_text().strip()
+        try:
+            current_mtlvk = digest(mtlvk_program)
+        except subprocess.CalledProcessError:
+            current_mtlvk = None
+        if current_mtlvk != expected_mtlvk:
+            local_mtlvk = root / 'android-mtlvk'
+            if local_mtlvk.is_file() and sha256(local_mtlvk.read_bytes()).hexdigest() == expected_mtlvk:
+                tmp_mtlvk = '/data/local/tmp/ios27-mtlvk-' + suffix
+                subprocess.run([*adb[:3], 'push', str(local_mtlvk), tmp_mtlvk], check=True, timeout=60)
+                try:
+                    swap_sh = (
+                        'set -e\n'
+                        'if test -f "$1"; then cp -p "$1" "$1.before-$3"; fi\n'
+                        'cp "$2" "$1.new-$3"\n'
+                        'chmod 755 "$1.new-$3"\n'
+                        'mv -f "$1.new-$3" "$1"\n'
+                    )
+                    runas('sh', '-c', swap_sh, 'sh', mtlvk_program, tmp_mtlvk, suffix)
+                finally:
+                    subprocess.run([*adb[:3], 'shell', 'rm', '-f', tmp_mtlvk], check=False, timeout=15)
+                print('Updated staged android-mtlvk to', expected_mtlvk[:12], flush=True)
         assert digest(mtlvk_program) == expected_mtlvk, 'Staged android-mtlvk checksum mismatch'
         runas('mkdir', '-p', '/data/user/0/' + package + '/files/darling/tmp/mtlvk-cache')
         runas('sh', '-c', 'if test -S "$1"; then rm "$1"; fi', 'sh', mtlvk_socket)
