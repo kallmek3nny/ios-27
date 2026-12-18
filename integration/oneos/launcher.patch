@@ -1,10 +1,10 @@
 diff --git a/app-android/app/src/full/AndroidManifest.xml b/app-android/app/src/full/AndroidManifest.xml
-index 7713847..7b1bc5a 100644
+index 0ce5503..e82b19d 100644
 --- a/app-android/app/src/full/AndroidManifest.xml
 +++ b/app-android/app/src/full/AndroidManifest.xml
-@@ -17,6 +17,10 @@
-     <!-- Once OneOS installed itself this way, Android lets its later updates skip the prompt. -->
-     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+@@ -21,6 +21,10 @@
+     <!-- Bring Apps includes system packages with no launcher icon. -->
+     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
  
 +    <queries>
 +        <package android:name="org.ios27.oneosaddon" />
@@ -43,7 +43,7 @@ index 88909fa..693beea 100644
      }
      override fun onOptionsItemSelected(item: MenuItem): Boolean {
 diff --git a/app-android/app/src/full/res/values/strings.xml b/app-android/app/src/full/res/values/strings.xml
-index 5dca425..ff171ff 100644
+index f2ef507..8048b5e 100644
 --- a/app-android/app/src/full/res/values/strings.xml
 +++ b/app-android/app/src/full/res/values/strings.xml
 @@ -127,4 +127,5 @@

@@ -34,7 +34,9 @@ jobs:
             android/app/src/test/java/org/ios27/host/FrameRingTest.java \
             android/app/src/test/java/org/ios27/host/GuestLocationTest.java \
             android/app/src/test/java/org/ios27/host/TextEditsTest.java \
-            android/app/src/test/java/org/ios27/host/TouchStreamTest.java
+            android/app/src/test/java/org/ios27/host/TouchStreamTest.java \
+            integration/oneos/display/Ios27DisplayMath.java \
+            integration/oneos/display/Ios27DisplayMathTest.java
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.AudioStreamTest
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.DeviceOrientationTest
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.FrameDeviceTest
@@ -43,6 +45,7 @@ jobs:
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.GuestLocationTest
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.TextEditsTest
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.TouchStreamTest
+          java -cp "$RUNNER_TEMP/frame-tests" org.ios27.oneosdisplay.Ios27DisplayMathTest
       - name: Verify simulator thread-register adapter
         run: python3 integration/darling/tests/simulator-thread-registers.py --fetch-pinned
       - name: Verify simulator cache thread registers

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,11 +21,14 @@ def load_sync_module():
 
 
 def make_mock_oneos_repo(base: Path) -> None:
-    """Create a minimal synthetic OneOS tree with the 4 upstream anchor files."""
+    """Create a minimal synthetic OneOS tree with upstream anchor files."""
     model = base / 'app-android/core/model/src/main/kotlin/com/fahadali/oneos/core/model'
     assets = base / 'switcher/assets'
-    model.mkdir(parents=True)
-    assets.mkdir(parents=True)
+    full_dir = base / 'app-android/app/src/full'
+    ui_dir = full_dir / 'kotlin/com/fahadali/oneos/ui'
+    res_dir = full_dir / 'res/values'
+    for d in (model, assets, ui_dir, res_dir):
+        d.mkdir(parents=True)
 
     (model / 'Images.kt').write_text(
         'package com.fahadali.oneos.core.model\n'
@@ -60,28 +61,59 @@ def make_mock_oneos_repo(base: Path) -> None:
         'GNS=$(cat "$S/guest_mntns" 2>/dev/null)\n',
         encoding='utf-8',
     )
+    (full_dir / 'AndroidManifest.xml').write_text(
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />\n'
+        '    <application android:name=".ui.OneOsApplication">\n'
+        '    </application>\n'
+        '</manifest>\n',
+        encoding='utf-8',
+    )
+    (ui_dir / 'LauncherActivity.kt').write_text(
+        'package com.fahadali.oneos.ui\n'
+        'import android.content.Intent\n'
+        'class LauncherActivity {\n'
+        '    override fun onCreateOptionsMenu(menu: Menu): Boolean {\n'
+        '        return true\n'
+        '    }\n'
+        '    override fun onOptionsItemSelected(item: MenuItem): Boolean = false\n'
+        '}\n',
+        encoding='utf-8',
+    )
+    (res_dir / 'strings.xml').write_text(
+        '<resources>\n'
+        '    <string name="environment_what_stops">What stops the switch</string>\n'
+        '</resources>\n',
+        encoding='utf-8',
+    )
 
 
 class TestOneOsSyncAdapter(unittest.TestCase):
-    def test_check_apply_idempotent_and_backups(self):
+    def test_default_apply_leaves_oneos_kotlin_models_untouched_and_is_idempotent(self):
         sync = load_sync_module()
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td) / 'OneOS'
             make_mock_oneos_repo(repo)
+            images_before = (repo / 'app-android/core/model/src/main/kotlin/com/fahadali/oneos/core/model/Images.kt').read_text(encoding='utf-8')
+            senv_before = (repo / 'app-android/core/model/src/main/kotlin/com/fahadali/oneos/core/model/SessionEnv.kt').read_text(encoding='utf-8')
 
             ok, report = sync.check_oneos(repo)
             self.assertTrue(ok, '\n'.join(report))
 
             actions = sync.apply_oneos(repo)
             self.assertTrue(any(a.startswith('installed: switcher/assets/ios27/oneos_ios27_preflight.sh') for a in actions))
-            self.assertTrue(any(a.startswith('patched: Images.kt SystemFamily.IOS27') for a in actions))
+            self.assertTrue(any(a.startswith('installed: switcher/patches/OneOSIos27Display.java') for a in actions))
             self.assertTrue(any(a.startswith('backup: ') for a in actions))
 
-            images_txt = (repo / 'app-android/core/model/src/main/kotlin/com/fahadali/oneos/core/model/Images.kt').read_text(encoding='utf-8')
-            self.assertIn('FUTURE_OS, IOS27 }', images_txt)
-
-            senv_txt = (repo / 'app-android/core/model/src/main/kotlin/com/fahadali/oneos/core/model/SessionEnv.kt').read_text(encoding='utf-8')
-            self.assertIn('"ONEOS_GUEST_RUNTIME" to Regex("android|ios27")', senv_txt)
+            # Upstream Images.kt & SessionEnv.kt must remain 100% untouched so OneOS core:model tests never break
+            self.assertEqual(
+                (repo / 'app-android/core/model/src/main/kotlin/com/fahadali/oneos/core/model/Images.kt').read_text(encoding='utf-8'),
+                images_before,
+            )
+            self.assertEqual(
+                (repo / 'app-android/core/model/src/main/kotlin/com/fahadali/oneos/core/model/SessionEnv.kt').read_text(encoding='utf-8'),
+                senv_before,
+            )
 
             sw_txt = (repo / 'switcher/assets/oneos_switch.sh').read_text(encoding='utf-8')
             self.assertIn('oneos_ios27_preflight.sh', sw_txt)
@@ -94,6 +126,27 @@ class TestOneOsSyncAdapter(unittest.TestCase):
 
             # Second apply must be completely idempotent (all seams unchanged)
             actions2 = sync.apply_oneos(repo)
+            self.assertTrue(all(not a.startswith('patched:') for a in actions2), actions2)
+
+    def test_with_launcher_option_patches_carousel_addon_entry(self):
+        sync = load_sync_module()
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / 'OneOS'
+            make_mock_oneos_repo(repo)
+            ok, report = sync.check_oneos(repo, with_launcher=True)
+            self.assertTrue(ok, '\n'.join(report))
+
+            actions = sync.apply_oneos(repo, with_launcher=True)
+            self.assertTrue(any('LauncherActivity.kt' in a for a in actions))
+            manifest = (repo / 'app-android/app/src/full/AndroidManifest.xml').read_text(encoding='utf-8')
+            self.assertIn('org.ios27.oneosaddon', manifest)
+            launcher = (repo / 'app-android/app/src/full/kotlin/com/fahadali/oneos/ui/LauncherActivity.kt').read_text(encoding='utf-8')
+            self.assertIn('org.ios27.oneosaddon.OPEN', launcher)
+            strings = (repo / 'app-android/app/src/full/res/values/strings.xml').read_text(encoding='utf-8')
+            self.assertIn('name="ios27_addon"', strings)
+
+            # Idempotent re-apply
+            actions2 = sync.apply_oneos(repo, with_launcher=True)
             self.assertTrue(all(not a.startswith('patched:') for a in actions2), actions2)
 
     def test_drift_detection_catches_missing_anchor(self):
@@ -115,6 +168,10 @@ class TestOneOsSyncAdapter(unittest.TestCase):
         self.assertIn('ONEOS_RETURN_KEYS', pre)
         self.assertIn('/data/user/0', pre)
         self.assertIn('android-userspace', pre)
+        sw = (ONEOS_DIR / 'assets/oneos_ios27_switch.sh').read_text(encoding='utf-8')
+        self.assertIn('start_softdog_feeder', sw)
+        self.assertIn('ensure_host_surfaceflinger', sw)
+        self.assertIn('OneOSIos27Display', sw)
 
 
 if __name__ == '__main__':

@@ -1,9 +1,9 @@
 #!/system/bin/sh
 # OneOS iOS 27 Guest Return / Idempotent Teardown (POSIX /system/bin/sh)
 #
-# Stops all iOS 27 guest processes (darlingserver, mldr, android-mtlvk,
-# android-simulator-dns, android-simulator-syslog, ios27-evdev-hid) cleanly
-# and cleans transient sockets without touching any One UI data or mounts.
+# Stops all iOS 27 guest processes (OneOSIos27Display, ios27-evdev-hid,
+# darlingserver, mldr, mtlvk/android-mtlvk, dns, syslog, softdog feeder)
+# cleanly and removes transient sockets without touching One UI data or mounts.
 
 set -u
 
@@ -28,10 +28,20 @@ kill_pid_file() {
     kill -KILL "$pid" 2>/dev/null || true
 }
 
-# Stop in reverse dependency order so Metal/DNS/syslog drain cleanly.
-for svc in evdev-hid launchd darlingserver mtlvk dns syslog; do
+# Signal OneOSIos27Display first so it removes its SurfaceControl BLAST layer cleanly.
+if [ -d "$PID_DIR" ]; then
+    : > "$PID_DIR/display.stop" 2>/dev/null || true
+    sleep 0.2
+fi
+
+# Stop in reverse dependency order so display, Metal, DNS, and syslog drain cleanly.
+for svc in display evdev-hid launchd darlingserver mtlvk dns syslog softdog; do
     kill_pid_file "$PID_DIR/$svc.pid"
 done
+rm -f "$PID_DIR/display.stop" "$PID_DIR/display.ready" 2>/dev/null || true
+
+# Release OneOS's host SurfaceFlinger marker so return_to_oneui.sh restores One UI cleanly.
+rm -f "$STAGE/data/oneos_host_sf_frozen" 2>/dev/null || true
 
 # Fallback sweep by binary name (only in container mode or when explicitly requested).
 if [ "${ONEOS_IOS27_SWEEP_BY_NAME:-1}" = "1" ]; then

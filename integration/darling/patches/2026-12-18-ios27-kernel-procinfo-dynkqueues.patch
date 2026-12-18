@@ -1,0 +1,13 @@
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/proc_info.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/proc_info.c
+@@ -352,6 +352,10 @@
+ 		}
+ 		case 25: // PROC_PIDEXITREASONBASICINFO
+ 			return -ENOENT;
++		case 27: // PROC_PIDLISTDYNKQUEUES
++			// Dynamic kqueue inspection (used by mobileassetd / libdispatch diagnostics):
++			// return 0 bytes (empty list) instead of spamming ENOTSUP.
++			return 0;
+ 		case PROC_PIDTHREADINFO:
+ 		{
+ 			return _proc_pidinfo_pidthreadinfo(pid, arg, buffer, bufsize);

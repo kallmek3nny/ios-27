@@ -364,6 +364,14 @@ if(IOS27_BUILD_TESTS)
     add_test(NAME android-smoke-host
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_android_smoke.py")
     set_tests_properties(android-smoke-host PROPERTIES TIMEOUT 30)
+
+    add_executable(test_oneos_evdev tests/test_oneos_evdev.c)
+    target_compile_options(test_oneos_evdev PRIVATE -Wall -Wextra -Werror -Wpedantic)
+    add_test(NAME oneos-evdev-hid-map COMMAND test_oneos_evdev)
+    set_tests_properties(oneos-evdev-hid-map PROPERTIES TIMEOUT 15)
+    add_test(NAME oneos-adapter-sync
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_oneos_integration.py")
+    set_tests_properties(oneos-adapter-sync PROPERTIES TIMEOUT 30)
     set(IOS27_PHASE15A_EXECUTABLE "${CMAKE_CURRENT_BINARY_DIR}/phase15a-executable")
     add_custom_command(
         OUTPUT "${IOS27_PHASE15A_EXECUTABLE}"

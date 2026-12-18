@@ -83,8 +83,8 @@ public final class AddonActivity extends Activity {
         setContentView(scroll);
         TextView title = text(content, "iOS 27 Add-on", 26);
         title.setAccessibilityHeading(true);
-        text(content, "Apple iOS 27.0 Simulator archive and ios-27 compatibility runtime. "
-                + "SpringBoard launch is still in development.", 16);
+        text(content, "Native ARM64 iOS 27.0 (24A434) SpringBoard + Adreno Vulkan Metal runtime "
+                + "and OneOS integration. Safe Android userspace preview works without root.", 15);
         status = text(content, "", 14);
         try (BufferedReader catalog = new BufferedReader(new InputStreamReader(
                 getAssets().open("catalog.json"), StandardCharsets.UTF_8))) {
@@ -94,6 +94,7 @@ public final class AddonActivity extends Activity {
             addDownload(content, archive);
             addDownload(content, kit);
             install = button(content, "Install verified compatibility kit", this::installKit);
+            button(content, "Launch iOS 27 Preview (Safe Android Mode)", this::openPreview);
             button(content, "Open installed compatibility runtime", () -> open(RUNTIME, "Compatibility runtime"));
             button(content, "Open OneOS", () -> open(ONEOS, "OneOS"));
             button(content, "Refresh download status", this::refresh);
@@ -261,6 +262,17 @@ public final class AddonActivity extends Activity {
                     "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
         } catch (ActivityNotFoundException error) {
             status.setText("Android's package installer could not be opened.");
+        }
+    }
+
+    private void openPreview() {
+        Intent intent = new Intent()
+                .setClassName(RUNTIME, "org.ios27.host.NativeFrameActivity")
+                .putExtra("textInput", true);
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            status.setText("Install the iOS 27 compatibility runtime first to launch the preview.");
         }
     }
 

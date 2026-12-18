@@ -6,10 +6,10 @@ Android's app drawer or from the OneOS carousel's menu after applying
 when Android can resolve the add-on. Android Back returns to OneOS when the
 menu opened it.
 
-The patch was checked against OneOS commit
-[`f04cc2e`](https://github.com/fahadalijaved/OneOS/commit/f04cc2e23e6e5ab0640dd974aad3b36337a71b5d).
+The patch was refreshed and checked against OneOS commit
+[`1bb0fed`](https://github.com/fahadalijaved/OneOS/commit/1bb0fed) (OneOS 0.5.78).
 Apply it to a OneOS checkout with `git apply --check <patch>`, then
-`git apply <patch>`. A stock OneOS APK can coexist with the add-on and open
+`git apply <patch>` (or use `sync-oneos-adapter.py /path/to/OneOS --with-launcher --apply`). A stock OneOS APK can coexist with the add-on and open
 independently. An installed OneOS release needs an upstream-signed build to
 receive the menu entry through an in-place update.
 
@@ -60,21 +60,23 @@ Unlike Android-on-Android GSI guests (which must bind-mount 15 One UI `/data` tr
 
 ## Rebase-Proof Upstream Sync Strategy
 
-Because `fahadalijaved/OneOS` receives frequent upstream commits and PRs, **99.5% of the iOS 27 integration lives in standalone files** under `integration/oneos/` and only touches **4 minimal anchor seams** in upstream OneOS:
+Because `fahadalijaved/OneOS` receives frequent upstream commits and PRs, **99.5% of the iOS 27 integration lives in standalone files** under `integration/oneos/` and leaves upstream `Images.kt` and `SessionEnv.kt` 100% untouched (preserving OneOS's own `:core:model:test` suite without conflicts):
 
-1. `app-android/core/model/.../Images.kt` — add `IOS27` to `enum class SystemFamily`.
-2. `app-android/core/model/.../SessionEnv.kt` — allow `"ONEOS_GUEST_RUNTIME" to Regex("android|ios27")` (leaving all `FORBIDDEN` safety keys untouched).
-3. `switcher/assets/oneos_switch.sh` — delegate preflight and `[5/6]` guest start to `$STAGE/ios27/oneos_ios27_{preflight,switch}.sh` when `ONEOS_GUEST_RUNTIME=ios27`.
-4. `switcher/assets/return_to_oneui.sh` — call `$S/ios27/oneos_ios27_return.sh` early in teardown if present.
+1. `switcher/assets/oneos_switch.sh` — guard preflight and `[5/6]` guest start via `$STAGE/ios27/oneos_ios27_{preflight,switch}.sh` when `$STAGE/ios27/active` or `ONEOS_GUEST_RUNTIME=ios27` is set.
+2. `switcher/assets/return_to_oneui.sh` — call `$S/ios27/oneos_ios27_return.sh` early in teardown if present.
+3. *(Optional `--with-launcher` / `launcher.patch`)* — add the OneOS carousel menu entry opening `org.ios27.oneosaddon`.
 
 Use `integration/oneos/sync-oneos-adapter.py` against any fresh `git pull` of OneOS:
 
 ```bash
-# Check whether all 4 upstream seams still match cleanly (read-only):
-python integration/oneos/sync-oneos-adapter.py /path/to/OneOS --check
+# Check whether upstream seams still match cleanly (read-only):
+python integration/oneos/sync-oneos-adapter.py /path/to/OneOS --with-launcher --check
 
 # Apply standalone ios27 assets + minimal seam hooks (backs up touched files first):
-python integration/oneos/sync-oneos-adapter.py /path/to/OneOS --apply
+python integration/oneos/sync-oneos-adapter.py /path/to/OneOS --with-launcher --apply
+
+# Cross-build OneOSIos27Display.dex + ARM64 ios27-evdev-hid:
+python integration/oneos/build-oneos-ios27-artifacts.py
 ```
 
 ## Layout
@@ -82,9 +84,10 @@ python integration/oneos/sync-oneos-adapter.py /path/to/OneOS --apply
 | Path | Role |
 |---|---|
 | `assets/oneos_ios27_preflight.sh` | Safety & integrity preflight (return-key lock, data isolation, battery/temp floor, manifest verification) |
-| `assets/oneos_ios27_switch.sh` | Launches & supervises `android-mtlvk`, DNS, syslog, `darlingserver`, `ios27-evdev-hid`, and iOS 27 `launchd_sim` |
-| `assets/oneos_ios27_return.sh` | Clean idempotent teardown before OneOS resumes One UI in-place |
-| `native/ios27_evdev_map.h` | Pure Linux Type-B multitouch + hardware key -> `simhid.sock` + 3s VolUp+VolDown escape translator (host unit-tested) |
-| `native/ios27_evdev_hid.c` | ARM64 Linux `/dev/input/event*` reader feeding `simhid.sock` in fullscreen OneOS mode |
+| `assets/oneos_ios27_switch.sh` | Softdog feeder, host SurfaceFlinger live guard, `OneOSIos27Display.dex`, `mtlvk`, DNS, syslog, `ios27-evdev-hid`, and iOS 27 `launchd_sim` |
+| `assets/oneos_ios27_return.sh` | Clean idempotent teardown of display layer, softdog, HID, Darling, and Metal before OneOS resumes One UI in-place |
+| `display/OneOSIos27Display.java` + `Ios27DisplayMath.java` | Framework-independent SurfaceFlinger BLAST-layer 60 FPS fullscreen presenter (zero `system_server`/`zygote` dependency) |
+| `native/ios27_evdev_map.h` + `ios27_evdev_hid.c` | ARM64 Linux `/dev/input/event*` Type-B multitouch + hardware key -> `simhid.sock` + 3s VolUp+VolDown escape translator |
 | `kotlin/Ios27Runtime.kt` | Standalone Kotlin model descriptor (`com.fahadali.oneos.core.model`) for OneOS app integration |
-| `sync-oneos-adapter.py` | Upstream drift detector & idempotent adapter sync tool |
+| `build-oneos-ios27-artifacts.py` | Builds `OneOSIos27Display.dex` (`javac` + `d8`) and ARM64 `ios27-evdev-hid` (`NDK`) with SHA-256 manifest |
+| `sync-oneos-adapter.py` | Upstream drift detector & idempotent adapter sync tool (verified against OneOS `1bb0fed`, 0.5.78) |
