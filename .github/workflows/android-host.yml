@@ -20,21 +20,27 @@ jobs:
         run: |
           javac --release 17 -Xlint:all -Werror -d "$RUNNER_TEMP/frame-tests" \
             android/app/src/main/java/org/ios27/host/AudioStream.java \
+            android/app/src/main/java/org/ios27/host/DeviceOrientation.java \
             android/app/src/main/java/org/ios27/host/FrameDevice.java \
             android/app/src/main/java/org/ios27/host/FrameFile.java \
             android/app/src/main/java/org/ios27/host/FrameRing.java \
+            android/app/src/main/java/org/ios27/host/GuestLocation.java \
             android/app/src/main/java/org/ios27/host/TextEdits.java \
             android/app/src/main/java/org/ios27/host/TouchStream.java \
             android/app/src/test/java/org/ios27/host/AudioStreamTest.java \
+            android/app/src/test/java/org/ios27/host/DeviceOrientationTest.java \
             android/app/src/test/java/org/ios27/host/FrameDeviceTest.java \
             android/app/src/test/java/org/ios27/host/FrameFileTest.java \
             android/app/src/test/java/org/ios27/host/FrameRingTest.java \
+            android/app/src/test/java/org/ios27/host/GuestLocationTest.java \
             android/app/src/test/java/org/ios27/host/TextEditsTest.java \
             android/app/src/test/java/org/ios27/host/TouchStreamTest.java
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.AudioStreamTest
+          java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.DeviceOrientationTest
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.FrameDeviceTest
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.FrameFileTest
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.FrameRingTest
+          java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.GuestLocationTest
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.TextEditsTest
           java -cp "$RUNNER_TEMP/frame-tests" org.ios27.host.TouchStreamTest
       - name: Verify simulator thread-register adapter

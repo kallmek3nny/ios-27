@@ -262,19 +262,22 @@ public final class TouchStreamTest {
             rig.stream.sendAction("appswitcher");
             rig.stream.sendAction("rotate left");
             rig.stream.sendAction("rotate right");
+            rig.stream.sendAction("orientation portrait");
+            rig.stream.sendAction("orientation landscapeLeft");
             rig.stream.sendAction("biometric match");
             rig.stream.sendAction("biometric nomatch");
             rig.stream.sendAction("biometric enroll");
             rig.drained();
             rig.stream.stop(); await(peer.closed);
             List<String> commands = peer.commands();
-            check(commands.subList(2, 17).equals(List.of(
+            check(commands.subList(2, 19).equals(List.of(
                     "button volup down\n", "button volup up\n",
                     "button voldown down\n", "button voldown up\n",
                     "button siri down\n", "button siri up\n",
                     "button action down\n", "button action up\n",
                     "shake\n", "appswitcher\n",
                     "rotate left\n", "rotate right\n",
+                    "orientation portrait\n", "orientation landscapeLeft\n",
                     "biometric match\n", "biometric nomatch\n", "biometric enroll\n")),
                     "hardware button, rotation, biometric and action events delivered in order");
             boolean rejected = false;

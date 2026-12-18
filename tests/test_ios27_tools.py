@@ -224,6 +224,12 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('com.apple.DocumentsApp', table)
         self.assertIn('com.apple.Maps', table)
         self.assertLess(table.index('DocumentsApp'), table.index('Maps'))
+        swipe = ctl.build_swipe_lines(0.5, 0.99, 0.5, 0.45, steps=4, edge='bottom')
+        self.assertEqual(len(swipe), 6)
+        self.assertEqual(swipe[0], 'touch down 0.500000 0.990000 bottom')
+        self.assertEqual(swipe[-1], 'touch up 0.500000 0.450000 bottom')
+        self.assertIn('control-center', ctl.NAMED_GESTURES)
+        self.assertIn('home', ctl.NAMED_GESTURES)
 
 
 if __name__ == '__main__':

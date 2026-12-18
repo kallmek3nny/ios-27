@@ -20,6 +20,9 @@ Talks to the staged Galaxy host via ADB:
 - orientation <name>        Set portrait | portraitUpsideDown | landscapeLeft | landscapeRight
 - biometric <action>        Simulate Face ID: match | nomatch | enroll
 - tap <x> <y>               Tap normalized coordinates (0.0..1.0)
+- swipe <x1> <y1> <x2> <y2> Smooth interpolated drag gesture across normalized coordinates
+- gesture <name>            Named iOS gesture: home | control-center | notifications | back | scroll-down | scroll-up
+- sync-network              Inspect live Android network link (IPv4/IPv6/DNS) via ios27_network
 - type <text> [--submit]    Send UTF-8 text (and optional Return) via textinput.sock
 - stats [--report]          Show live Galaxy S25+ battery/CPU stats or session index
 """
@@ -207,6 +210,45 @@ def send_text(serial: str, text: str, *, submit: bool = False) -> None:
     )
 
 
+NAMED_GESTURES: dict[str, tuple[float, float, float, float, str, int]] = {
+    'home': (0.50, 0.99, 0.50, 0.45, 'bottom', 10),
+    'control-center': (0.88, 0.02, 0.88, 0.45, 'top', 10),
+    'notifications': (0.25, 0.02, 0.25, 0.65, 'top', 10),
+    'back': (0.02, 0.50, 0.65, 0.50, 'left', 10),
+    'scroll-down': (0.50, 0.72, 0.50, 0.25, 'none', 10),
+    'scroll-up': (0.50, 0.25, 0.50, 0.72, 'none', 10),
+}
+
+
+def build_swipe_lines(x1: float, y1: float, x2: float, y2: float, *,
+                      steps: int = 10, edge: str = 'none') -> list[str]:
+    """Generate SimulatorHID touch down/move.../up commands for a smooth drag."""
+    steps = max(1, int(steps))
+    if edge not in ('none', 'top', 'bottom', 'left', 'right'):
+        raise ValueError(f'invalid edge: {edge}')
+    def clamp(v: float) -> float:
+        return max(0.0, min(1.0, float(v)))
+    sx, sy, ex, ey = clamp(x1), clamp(y1), clamp(x2), clamp(y2)
+    lines = [f'touch down {sx:.6f} {sy:.6f} {edge}']
+    for i in range(1, steps + 1):
+        t = i / steps
+        cx = sx + (ex - sx) * t
+        cy = sy + (ey - sy) * t
+        lines.append(f'touch move {cx:.6f} {cy:.6f} {edge}')
+    lines.append(f'touch up {ex:.6f} {ey:.6f} {edge}')
+    return lines
+
+
+def send_swipe(serial: str, x1: float, y1: float, x2: float, y2: float, *,
+               steps: int = 10, duration_ms: int = 240, edge: str = 'none') -> None:
+    lines = build_swipe_lines(x1, y1, x2, y2, steps=steps, edge=edge)
+    delay = max(0.008, (duration_ms / 1000.0) / max(1, len(lines) - 1))
+    for i, line in enumerate(lines):
+        send_hid(serial, [line])
+        if i + 1 < len(lines):
+            time.sleep(delay)
+
+
 def format_apps_table(apps: dict[str, dict]) -> str:
     rows = []
     for bid in sorted(apps):
@@ -304,6 +346,20 @@ def main(argv: list[str] | None = None) -> None:
     p_tap = sub.add_parser('tap', help='tap normalized coordinates (0.0..1.0)')
     p_tap.add_argument('x', type=float)
     p_tap.add_argument('y', type=float)
+
+    p_swipe = sub.add_parser('swipe', help='smooth drag gesture between normalized coordinates')
+    p_swipe.add_argument('x1', type=float)
+    p_swipe.add_argument('y1', type=float)
+    p_swipe.add_argument('x2', type=float)
+    p_swipe.add_argument('y2', type=float)
+    p_swipe.add_argument('--steps', type=int, default=10)
+    p_swipe.add_argument('--duration', type=int, default=240, help='total drag duration in ms')
+    p_swipe.add_argument('--edge', choices=('none', 'top', 'bottom', 'left', 'right'), default='none')
+
+    p_gest = sub.add_parser('gesture', help='perform a named iOS 27 gesture')
+    p_gest.add_argument('name', choices=tuple(NAMED_GESTURES.keys()))
+
+    sub.add_parser('sync-network', help='inspect current Android network link & DNS configuration')
 
     p_type = sub.add_parser('type', help='type text into the active iOS text field')
     p_type.add_argument('text')
@@ -443,6 +499,20 @@ def main(argv: list[str] | None = None) -> None:
         time.sleep(0.08)
         send_hid(serial, [f'touch up {args.x:.6f} {args.y:.6f} none'])
         print(f'Tapped ({args.x:.4f}, {args.y:.4f})')
+    elif args.cmd == 'swipe':
+        send_swipe(serial, args.x1, args.y1, args.x2, args.y2,
+                   steps=args.steps, duration_ms=args.duration, edge=args.edge)
+        print(f'Swiped ({args.x1:.3f},{args.y1:.3f}) -> ({args.x2:.3f},{args.y2:.3f}) edge={args.edge}')
+    elif args.cmd == 'gesture':
+        x1, y1, x2, y2, edge, steps = NAMED_GESTURES[args.name]
+        send_swipe(serial, x1, y1, x2, y2, steps=steps, edge=edge)
+        print(f'Performed gesture: {args.name}')
+    elif args.cmd == 'sync-network':
+        from ios27_network import android_link
+        dump = subprocess.check_output(['adb', '-s', serial, 'shell', 'dumpsys', 'connectivity'],
+                                       text=True, encoding='utf-8', errors='replace', timeout=15)
+        keys = android_link(dump)
+        print(json.dumps(keys, indent=2))
     elif args.cmd == 'type':
         send_text(serial, args.text, submit=args.submit)
         print(f'Typed {len(args.text)} char(s)' + (' + Return' if args.submit else ''))

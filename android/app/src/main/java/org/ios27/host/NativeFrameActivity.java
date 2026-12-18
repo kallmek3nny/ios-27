@@ -1,6 +1,12 @@
 package org.ios27.host;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -9,12 +15,18 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.media.AudioManager;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -32,6 +44,8 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -40,10 +54,24 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Debug preview of frames actually submitted to the native simulator bridge. */
 public final class NativeFrameActivity extends Activity {
+    private static final int REQ_LOCATION_PERMISSION = 2701;
     private final ScheduledExecutorService reader = Executors.newSingleThreadScheduledExecutor();
+    private final ExecutorService bridgeIo = Executors.newSingleThreadExecutor();
     private TouchStream input;
     private GuestKeyboard keyboard;
     private GuestAudio audio;
+    private GuestLocation guestLocation;
+    private LocationManager locationManager;
+    private boolean gpsEnabled;
+    private boolean autoRotateEnabled;
+    private final DeviceOrientation orientationTracker = new DeviceOrientation(750L);
+    private TextView autoRotateButton, gpsButton, hudButton;
+    private long fpsWindowStartNs;
+    private int fpsWindowFrames;
+    private float measuredFps;
+    private long lastHudBatteryMs;
+    private int hudBatteryPct = -1;
+    private float hudBatteryTempC = Float.NaN;
     private ScheduledFuture<?> sampling;
     private volatile boolean active;
     private volatile int frameEpoch;
@@ -71,11 +99,15 @@ public final class NativeFrameActivity extends Activity {
     private final SensorEventListener shakeListener = new SensorEventListener() {
         @Override public void onSensorChanged(SensorEvent event) {
             if (!active || input == null || event.values.length < 3) return;
+            long now = System.currentTimeMillis();
+            if (autoRotateEnabled) {
+                String orientCmd = orientationTracker.update(event.values[0], event.values[1], event.values[2], now);
+                if (orientCmd != null) input.sendAction(orientCmd);
+            }
             float gx = event.values[0] / SensorManager.GRAVITY_EARTH;
             float gy = event.values[1] / SensorManager.GRAVITY_EARTH;
             float gz = event.values[2] / SensorManager.GRAVITY_EARTH;
             if (gx * gx + gy * gy + gz * gz > 2.7f * 2.7f) {
-                long now = System.currentTimeMillis();
                 if (now - lastShakeMs > 1500L) {
                     lastShakeMs = now;
                     input.sendAction("shake");
@@ -83,6 +115,19 @@ public final class NativeFrameActivity extends Activity {
             }
         }
         @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
+    private final LocationListener gpsListener = new LocationListener() {
+        @Override public void onLocationChanged(Location location) {
+            if (!active || !gpsEnabled || guestLocation == null || location == null) return;
+            double lat = location.getLatitude(), lon = location.getLongitude();
+            long now = System.currentTimeMillis();
+            bridgeIo.execute(() -> {
+                try { guestLocation.publish(lat, lon, now); }
+                catch (IOException ignored) { }
+            });
+        }
+        @Override public void onProviderEnabled(String provider) {}
+        @Override public void onProviderDisabled(String provider) {}
     };
 
     @Override public void onCreate(Bundle state) {
@@ -101,6 +146,8 @@ public final class NativeFrameActivity extends Activity {
         frameFile = new File(data, "framebuffer.bgra");
         ringFile = new File(data, "framebuffer.ring");
         socketFile = new File(data, "simhid.sock");
+        guestLocation = new GuestLocation(data, 2000L, 5.0);
+        locationManager = getSystemService(LocationManager.class);
         sensors = getSystemService(SensorManager.class);
         if (sensors != null) accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         input = new TouchStream(() -> new TouchStream.Connection() {
@@ -224,6 +271,7 @@ public final class NativeFrameActivity extends Activity {
         if (sensors != null && accelerometer != null) {
             sensors.registerListener(shakeListener, accelerometer, SensorManager.SENSOR_DELAY_UI);
         }
+        if (gpsEnabled) startGpsUpdates();
         lastModified = -1;
         sampling = reader.scheduleWithFixedDelay(this::loadFrame, 0, 16, TimeUnit.MILLISECONDS);
     }
@@ -278,10 +326,23 @@ public final class NativeFrameActivity extends Activity {
                     if (!active || epoch != frameEpoch || isDestroyed()) return;
                     image.setImageBitmap(ready);
                     frameWidth = frame.width; frameHeight = frame.height;
+                    long nowNs = System.nanoTime();
+                    if (fpsWindowStartNs == 0L) fpsWindowStartNs = nowNs;
+                    ++fpsWindowFrames;
+                    long elapsedNs = nowNs - fpsWindowStartNs;
+                    if (elapsedNs >= TimeUnit.SECONDS.toNanos(1)) {
+                        measuredFps = (fpsWindowFrames * 1_000_000_000f) / elapsedNs;
+                        fpsWindowStartNs = nowNs;
+                        fpsWindowFrames = 0;
+                    }
                     if (diagnostics) {
-                        lastMessage = "Native " + (live ? "ring" : "snapshot") + " frame " +
-                                Long.toUnsignedString(frame.sequence) + " · " + frame.width + " × " + frame.height;
+                        refreshHudBattery();
+                        String batt = hudBatteryPct >= 0
+                                ? String.format(Locale.ROOT, " · %d%% %.1f°C", hudBatteryPct, hudBatteryTempC) : "";
+                        lastMessage = String.format(Locale.ROOT, "iOS 27 · %.0f fps · #%s · %d×%d%s",
+                                measuredFps, Long.toUnsignedString(frame.sequence), frame.width, frame.height, batt);
                         status.setText(lastMessage);
+                        status.setVisibility(View.VISIBLE);
                     } else {
                         lastMessage = "";
                         status.setVisibility(View.GONE);
@@ -322,15 +383,20 @@ public final class NativeFrameActivity extends Activity {
         addQuickButton(row, "Apps", () -> { if (input != null) input.sendAction("appswitcher"); });
         addQuickButton(row, "Lock", () -> tapGuestButton("side"));
         addQuickButton(row, "Siri", () -> tapGuestButton("siri"));
+        addQuickButton(row, "Paste", this::pasteAndroidClipboard);
         addQuickButton(row, "Rotate", () -> { if (input != null) input.sendAction("rotate right"); });
+        autoRotateButton = addQuickButton(row, "AutoRot", this::toggleAutoRotate);
+        gpsButton = addQuickButton(row, "GPS", this::toggleLiveGps);
         addQuickButton(row, "Face ID", () -> { if (input != null) input.sendAction("biometric match"); });
         addQuickButton(row, "Shake", () -> { if (input != null) input.sendAction("shake"); });
+        hudButton = addQuickButton(row, "HUD", this::toggleHud);
         addQuickButton(row, "Hide", this::toggleQuickControls);
+        updateToggleStyles();
         scroll.addView(row);
         return scroll;
     }
 
-    private void addQuickButton(LinearLayout row, String label, Runnable action) {
+    private TextView addQuickButton(LinearLayout row, String label, Runnable action) {
         float d = getResources().getDisplayMetrics().density;
         TextView btn = new TextView(this);
         btn.setText(label);
@@ -345,8 +411,133 @@ public final class NativeFrameActivity extends Activity {
         btn.setBackground(pill);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.setMargins(Math.round(3 * d), 0, Math.round(3 * d), 0);
-        btn.setOnClickListener(v -> action.run());
+        btn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            action.run();
+        });
         row.addView(btn, lp);
+        return btn;
+    }
+
+    private void updateToggleStyles() {
+        setPillActive(autoRotateButton, autoRotateEnabled);
+        setPillActive(gpsButton, gpsEnabled);
+        setPillActive(hudButton, diagnostics);
+    }
+
+    private void setPillActive(TextView btn, boolean on) {
+        if (btn == null || !(btn.getBackground() instanceof GradientDrawable)) return;
+        ((GradientDrawable) btn.getBackground()).setColor(on ? 0xcc0a84ff : 0x33ffffff);
+    }
+
+    private void toggleAutoRotate() {
+        autoRotateEnabled = !autoRotateEnabled;
+        if (autoRotateEnabled) orientationTracker.reset(DeviceOrientation.PORTRAIT);
+        updateToggleStyles();
+        message(autoRotateEnabled ? "Auto-rotate ON" : "Auto-rotate OFF");
+    }
+
+    private void toggleHud() {
+        diagnostics = !diagnostics;
+        updateToggleStyles();
+        if (!diagnostics) {
+            lastMessage = "";
+            status.setVisibility(View.GONE);
+        }
+    }
+
+    private void refreshHudBattery() {
+        long now = System.currentTimeMillis();
+        if (now - lastHudBatteryMs < 5000L) return;
+        lastHudBatteryMs = now;
+        Intent batt = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (batt == null) return;
+        int level = batt.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = batt.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        int temp = batt.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+        if (level >= 0 && scale > 0) hudBatteryPct = (level * 100) / scale;
+        if (temp != Integer.MIN_VALUE) hudBatteryTempC = temp / 10f;
+    }
+
+    private void pasteAndroidClipboard() {
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        if (cm == null || !cm.hasPrimaryClip()) {
+            message("Android clipboard is empty");
+            return;
+        }
+        ClipData clip = cm.getPrimaryClip();
+        CharSequence text = (clip != null && clip.getItemCount() > 0) ? clip.getItemAt(0).coerceToText(this) : null;
+        if (text == null || text.length() == 0) {
+            message("Android clipboard has no text");
+            return;
+        }
+        if (keyboard != null && keyboard.pasteText(text)) {
+            message("Pasted " + text.length() + " char(s) to iOS 27");
+        } else {
+            message("Focus an iOS text field before pasting");
+        }
+    }
+
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void toggleLiveGps() {
+        if (gpsEnabled) {
+            gpsEnabled = false;
+            stopGpsUpdates();
+            updateToggleStyles();
+            bridgeIo.execute(() -> {
+                try { if (guestLocation != null) guestLocation.clear(); } catch (IOException ignored) { }
+            });
+            message("Live GPS bridge OFF");
+            return;
+        }
+        if (!hasLocationPermission()) {
+            requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+            }, REQ_LOCATION_PERMISSION);
+            return;
+        }
+        gpsEnabled = true;
+        startGpsUpdates();
+        updateToggleStyles();
+        message("Live GPS bridge ON -> iOS locationd");
+    }
+
+    private void startGpsUpdates() {
+        if (locationManager == null || !hasLocationPermission()) return;
+        try {
+            for (String provider : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+                if (!locationManager.isProviderEnabled(provider)) continue;
+                Location last = locationManager.getLastKnownLocation(provider);
+                if (last != null) gpsListener.onLocationChanged(last);
+                locationManager.requestLocationUpdates(provider, 3000L, 5f, gpsListener, Looper.getMainLooper());
+            }
+        } catch (SecurityException | IllegalArgumentException ignored) {
+        }
+    }
+
+    private void stopGpsUpdates() {
+        if (locationManager != null) {
+            try { locationManager.removeUpdates(gpsListener); } catch (SecurityException ignored) { }
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_LOCATION_PERMISSION) {
+            if (hasLocationPermission()) {
+                gpsEnabled = true;
+                startGpsUpdates();
+                updateToggleStyles();
+                message("Live GPS bridge ON -> iOS locationd");
+            } else {
+                message("Location permission denied");
+            }
+        }
     }
 
     private void toggleQuickControls() {
@@ -429,12 +620,14 @@ public final class NativeFrameActivity extends Activity {
         if (keyboard != null) keyboard.stop();
         if (audio != null) audio.stop();
         if (sensors != null) sensors.unregisterListener(shakeListener);
+        stopGpsUpdates();
         super.onStop();
     }
 
     @Override public void onDestroy() {
         active = false;
         reader.shutdownNow();
+        bridgeIo.shutdownNow();
         if (input != null) input.close();
         if (keyboard != null) keyboard.close();
         if (audio != null) audio.close();

@@ -98,6 +98,13 @@ final class GuestKeyboard extends View implements AutoCloseable {
         ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
     }
 
+    /** Pastes text from the Android clipboard into the currently focused iOS text field. */
+    boolean pasteText(CharSequence value) {
+        TextEdits target = edits;
+        if (target == null || value == null || value.length() == 0) return false;
+        return target.replace(value, false);
+    }
+
     private void hide() {
         if (focused == null) return;
         focused = null;

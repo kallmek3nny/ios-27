@@ -56,6 +56,8 @@ final class TouchStream implements AutoCloseable {
         static Event action(String name) {
             if (!("shake".equals(name) || "appswitcher".equals(name) ||
                   "rotate left".equals(name) || "rotate right".equals(name) ||
+                  "orientation portrait".equals(name) || "orientation portraitUpsideDown".equals(name) ||
+                  "orientation landscapeLeft".equals(name) || "orientation landscapeRight".equals(name) ||
                   "biometric match".equals(name) || "biometric nomatch".equals(name) ||
                   "biometric enroll".equals(name))) {
                 throw new IllegalArgumentException("Invalid action");
