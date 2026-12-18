@@ -34,6 +34,7 @@ import base64
 import io
 import json
 from pathlib import Path
+import plistlib
 import secrets
 import struct
 import subprocess
@@ -133,14 +134,33 @@ def query_frontmost(serial: str, pids: list[int] | None = None, timeout_s: float
 
 
 def upload_directory_tar(serial: str, local_dir: Path, remote_parent_rel: str) -> str:
-    """Stream a local directory (e.g. Foo.app) into the device data container via tar."""
+    """Stream a local directory (e.g. Foo.app) into the device data container via base64 gzipped USTAR."""
+    exec_name = None
+    info_plist = local_dir / 'Info.plist'
+    if info_plist.is_file():
+        try:
+            exec_name = plistlib.loads(info_plist.read_bytes()).get('CFBundleExecutable')
+        except Exception:
+            exec_name = None
+
+    def fix_perms(ti: tarfile.TarInfo) -> tarfile.TarInfo:
+        if ti.isdir():
+            ti.mode = 0o755
+        elif exec_name and Path(ti.name).name == exec_name:
+            ti.mode = 0o755
+        elif ti.mode & 0o111:
+            ti.mode = 0o755
+        else:
+            ti.mode = 0o644
+        return ti
+
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode='w') as tf:
-        tf.add(local_dir, arcname=local_dir.name)
+    with tarfile.open(fileobj=buf, mode='w:gz', format=tarfile.USTAR_FORMAT) as tf:
+        tf.add(local_dir, arcname=local_dir.name, filter=fix_perms)
     subprocess.run(
         ['adb', '-s', serial, 'shell', '-T',
-         f'run-as {PACKAGE} sh -c "mkdir -p {remote_parent_rel} && tar -xf - -C {remote_parent_rel}"'],
-        input=buf.getvalue(), check=True, timeout=120,
+         f'run-as {PACKAGE} sh -c "mkdir -p {remote_parent_rel} && base64 -d | tar -xozf - -C {remote_parent_rel}"'],
+        input=base64.b64encode(buf.getvalue()), check=True, timeout=120,
     )
     return f'{remote_parent_rel}/{local_dir.name}'
 
@@ -149,8 +169,8 @@ def upload_file(serial: str, local_file: Path, remote_rel: str) -> None:
     parent = remote_rel.rsplit('/', 1)[0]
     subprocess.run(
         ['adb', '-s', serial, 'shell', '-T',
-         f'run-as {PACKAGE} sh -c "mkdir -p {parent} && cat > {remote_rel}"'],
-        input=local_file.read_bytes(), check=True, timeout=60,
+         f'run-as {PACKAGE} sh -c "mkdir -p {parent} && base64 -d > {remote_rel}"'],
+        input=base64.b64encode(local_file.read_bytes()), check=True, timeout=60,
     )
 
 
@@ -419,9 +439,9 @@ def main(argv: list[str] | None = None) -> None:
             parser.error(f'expected an .app bundle directory: {bundle}')
         stage_dir = f'{DATA_REL}/tmp/install-{secrets.token_hex(4)}'
         staged_rel = upload_directory_tar(serial, bundle, stage_dir)
-        guest_rel = staged_rel.removeprefix(f'{DATA_REL}/')
-        send_openurl_line(serial, f'install {guest_rel}')
-        print(f'Uploaded {bundle.name} -> {guest_rel} and requested install')
+        guest_abs = f'/Volumes/SystemRoot/data/user/0/{PACKAGE}/{staged_rel}'
+        send_openurl_line(serial, f'install {guest_abs}')
+        print(f'Uploaded {bundle.name} -> {guest_abs} and requested install')
     elif args.cmd == 'uninstall':
         send_openurl_line(serial, f'uninstall {args.bundle_id}')
         print(f'Requested uninstall: {args.bundle_id}')

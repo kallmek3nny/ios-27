@@ -231,6 +231,14 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('control-center', ctl.NAMED_GESTURES)
         self.assertIn('home', ctl.NAMED_GESTURES)
 
+    def test_hello_app_builder_plist(self):
+        builder = load_module('ios27_hello_builder_testmod', 'build-ios27-hello-app.py')
+        pl = builder.build_info_plist()
+        self.assertEqual(pl['CFBundleIdentifier'], 'org.ios27.hello')
+        self.assertEqual(pl['CFBundleExecutable'], 'iOS27Hello')
+        self.assertEqual(pl['DTPlatformName'], 'iphonesimulator')
+        self.assertTrue(pl['LSRequiresIPhoneOS'])
+
 
 if __name__ == '__main__':
     unittest.main()
