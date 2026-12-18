@@ -2,7 +2,7 @@
   "schema": 1,
   "classification_version": 3,
   "repository": "kallmek3nny/ios-27",
-  "main_source_sha": "641e401f8c41850ecbc6479d82db289bfe6ebb57",
+  "main_source_sha": "bf3676e75cfa118fa9219e0107ea7e9945ee0357",
   "method": "unmerged source diffs and recently merged source evidence; neither auto-promotes compatibility",
   "candidates_checked": 0,
   "candidate_count": 0,
@@ -1245,5 +1245,5 @@
       }
     ]
   },
-  "observed_at": "2026-12-18T01:42:52Z"
+  "observed_at": "2026-12-18T20:59:09Z"
 }
