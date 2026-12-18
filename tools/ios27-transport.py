@@ -348,6 +348,11 @@ metal = '--metal' in sys.argv[2:]
 simshim = '--simshim' in sys.argv[2:] or metal
 fpsim2host = '--fpsim2host' in sys.argv[2:]
 openurl = '--openurl' in sys.argv[2:]
+fps_arg = next((argument.split('=', 1)[1] for argument in sys.argv[2:]
+                if argument.startswith('--fps=')), None)
+fps_hz = None if fps_arg is None else float(fps_arg)
+if fps_hz is not None and not (0 <= fps_hz <= 120):
+    raise SystemExit('--fps must be between 0 and 120')
 on_demand_extra = '--on-demand-extra' in sys.argv[2:]
 if audio and not (preview and drain_syslog and universal_iosurface):
     raise SystemExit('--audio requires the interactive preview and universal IOSurface transport')
@@ -706,7 +711,7 @@ try:
                 additional_jobs.append((job['Label'], job))
         eager_extra = {
             'com.apple.distnoted.xpc.daemon', 'com.apple.sleepd', 'com.apple.configd_sim',
-            'com.apple.sharingd', 'org.ios27.host-configd', 'org.ios27.network',
+            'org.ios27.host-configd', 'org.ios27.network',
         }
         keep_events = {
             'com.apple.distnoted.xpc.daemon', 'com.apple.tccd', 'com.apple.biomed',
@@ -761,6 +766,8 @@ try:
             environment['DYLD_INSERT_LIBRARIES'] += ':/Volumes/SystemRoot' + catalog_path
         if use_iokitsimd and label in ('com.apple.backboardd', 'com.apple.SpringBoard'):
             environment['IOS_SIMULATOR_IOKITSIMD'] = '1'
+        if fps_hz is not None and label == 'com.apple.backboardd':
+            environment['SIMFB_HZ'] = str(int(fps_hz) if fps_hz.is_integer() else fps_hz)
         if variant == 'got-check-notify-queue' and label == 'com.apple.notifyd':
             environment['IOS27_NOTIFY_PUBLISHER_SERIAL'] = '1'
         if notify_barrier and label == 'com.apple.notifyd':
@@ -831,6 +838,9 @@ try:
         bootstrap['Bootstrap']['Paths'].append('/Volumes/SystemRoot' + device['angel_directory'])
     if dserver_level in ('warning', 'error'):
         bootstrap['LogIPC'] = False
+        bootstrap['LogAllBootstrapErrors'] = False
+    if fps_hz is not None:
+        bootstrap['Bootstrap']['ChildDefaults']['SIMFB_HZ'] = str(int(fps_hz) if fps_hz.is_integer() else fps_hz)
     if drain_syslog:
         socket_view = '/Volumes/SystemRoot' + syslog_socket
         for key in ('Self', 'Child', 'ChildDefaults'):

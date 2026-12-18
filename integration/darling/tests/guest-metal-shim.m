@@ -999,9 +999,26 @@ static void ios27_sigusr2_bt(int sig) {
     }
 }
 
+static void ios27_quiet_os_log(void) {
+    /* Silence os_log / diagnosticd mach-lookup storms in Apple system daemons,
+     * SpringBoard, apps, and extensions when neither OS_ACTIVITY_MODE nor
+     * OS_ACTIVITY_DT_MODE was explicitly requested (e.g. via IOS27_STDERR_PROGS).
+     * User-installed apps under /Containers/Bundle/Application/ keep default
+     * logging so OSLogStore works for sideloaded apps. */
+    char exe[1024];
+    uint32_t exelen = sizeof(exe);
+    if (_NSGetExecutablePath(exe, &exelen) == 0 && strstr(exe, "/Containers/Bundle/Application/") != NULL) {
+        return;
+    }
+    if (!getenv("OS_ACTIVITY_MODE") && !getenv("OS_ACTIVITY_DT_MODE")) {
+        setenv("OS_ACTIVITY_MODE", "disable", 1);
+    }
+}
+
 __attribute__((constructor))
 static void ios27_metal_shim_init(void) {
     ios27_maybe_redirect_stderr();
+    ios27_quiet_os_log();
     const char *prog = getprogname();
     if ((prog && (strcmp(prog, "SpringBoard") == 0 || strcmp(prog, "cfprefsd") == 0 || strcmp(prog, "chronod") == 0)) ||
         (getenv("IOS27_SIGUSR2_BT") && getenv("IOS27_SIGUSR2_BT")[0] == '1')) {

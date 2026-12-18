@@ -1,5 +1,5 @@
 diff --git a/duct-tape/src/memory.c b/duct-tape/src/memory.c
-index 5fbb90d..215bfd5 100644
+index 5fbb90d..f5d1490 100644
 --- a/duct-tape/src/memory.c
 +++ b/duct-tape/src/memory.c
 @@ -46,12 +46,19 @@ void* aligned_alloc(size_t alignment, size_t size);
@@ -350,7 +350,23 @@ index 5fbb90d..215bfd5 100644
  	const uint64_t page_mask = page_size - 1;
  	bool mask_cur_protection = (cur_protection & VM_PROT_IS_MASK) != 0;
  	bool mask_max_protection = (max_protection & VM_PROT_IS_MASK) != 0;
-@@ -982,10 +1128,6 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+@@ -959,12 +1105,12 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+ 
+ 	if (target_map == VM_MAP_NULL || address == NULL || (flags & ~VM_FLAGS_USER_MAP) ||
+ 	    (cur_protection & ~VM_PROT_ALL) || (max_protection & ~VM_PROT_ALL) ||
+-	    inheritance > VM_INHERIT_LAST_VALID || initial_size == 0) {
++	    inheritance > VM_INHERIT_LAST_VALID || (initial_size == 0 && !IP_VALID(port))) {
+ 		return KERN_INVALID_ARGUMENT;
+ 	}
+ 
+-	if (flags & VM_FLAGS_RETURN_4K_DATA_ADDR) {
+-		// only meaningful on 16K-page systems
++	if ((flags & VM_FLAGS_RETURN_4K_DATA_ADDR) && page_size != 4096) {
++		// only meaningful on 16K-page systems (on 4K hosts it matches VM_FLAGS_RETURN_DATA_ADDR)
+ 		return KERN_NOT_SUPPORTED;
+ 	}
+ 
+@@ -982,18 +1128,21 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  
  		entry = (vm_named_entry_t)ip_get_kobject(port);
  
@@ -361,7 +377,34 @@ index 5fbb90d..215bfd5 100644
  
  		named_entry_lock(entry);
  		if (!entry->dtape_descriptor) {
-@@ -1022,11 +1164,45 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+ 			kr = KERN_INVALID_OBJECT;
+ 		} else {
+-			if (flags & VM_FLAGS_RETURN_DATA_ADDR) {
++			if (flags & (VM_FLAGS_RETURN_DATA_ADDR | VM_FLAGS_RETURN_4K_DATA_ADDR)) {
+ 				offset += entry->data_offset;
+ 			}
++			if (initial_size == 0) {
++				if (offset >= entry->size) {
++					kr = KERN_INVALID_RIGHT;
++				} else {
++					initial_size = entry->size - offset;
++				}
++			}
+ 			if (mask_max_protection) {
+ 				max_protection &= entry->protection;
+ 			}
+@@ -1001,7 +1150,9 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+ 				cur_protection &= entry->protection;
+ 			}
+ 			// XNU refuses rights the entry does not grant (e.g. writable mappings of a read-only entry)
+-			if ((entry->protection & max_protection) != max_protection ||
++			if (kr != KERN_SUCCESS) {
++				/* preserve earlier error */
++			} else if ((entry->protection & max_protection) != max_protection ||
+ 			    (entry->protection & cur_protection) != cur_protection) {
+ 				kr = KERN_INVALID_RIGHT;
+ 			} else if (offset + initial_size < offset || entry->size < offset + initial_size) {
+@@ -1022,11 +1173,45 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  	uint64_t offset_in_page = object_offset & page_mask;
  	uint64_t page_count = (offset_in_page + initial_size + page_mask) / page_size;
  	uint64_t page_offset = object_offset / page_size;
@@ -408,7 +451,7 @@ index 5fbb90d..215bfd5 100644
  		if (flags & VM_FLAGS_OVERWRITE) {
  			memflags |= dtape_memory_flag_overwrite;
  		}
-@@ -1036,7 +1212,7 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+@@ -1036,7 +1221,7 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  		}
  	} else if ((mask | page_mask) == page_mask) {
  		// *address is only a hint for where to start looking
@@ -417,7 +460,7 @@ index 5fbb90d..215bfd5 100644
  		if (!mapped) {
  			kr = KERN_NO_SPACE;
  		}
-@@ -1053,7 +1229,7 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+@@ -1053,7 +1238,7 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  			uintptr_t reserved_end = reserved + reserved_pages * page_size;
  			uintptr_t mapped_end = aligned + page_count * page_size;
  
@@ -426,7 +469,7 @@ index 5fbb90d..215bfd5 100644
  			if (!mapped) {
  				kr = KERN_NO_SPACE;
  				dtape_hooks->task_free_pages(target_map->dtape_task->context, reserved, reserved_pages);
-@@ -1068,7 +1244,16 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+@@ -1068,7 +1253,16 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
  		}
  	}
  
@@ -444,7 +487,16 @@ index 5fbb90d..215bfd5 100644
  	if (descriptor) {
  		dtape_map_shared_descriptor_release(descriptor);
  	}
-@@ -1166,8 +1351,63 @@ kern_return_t mach_vm_protect(vm_map_t map, mach_vm_offset_t start, mach_vm_size
+@@ -1078,7 +1272,7 @@ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* addres
+ 	}
+ 
+ 	*address = mapped;
+-	if (flags & VM_FLAGS_RETURN_DATA_ADDR) {
++	if (flags & (VM_FLAGS_RETURN_DATA_ADDR | VM_FLAGS_RETURN_4K_DATA_ADDR)) {
+ 		*address += offset_in_page;
+ 	}
+ 	return KERN_SUCCESS;
+@@ -1166,8 +1360,63 @@ kern_return_t mach_vm_protect(vm_map_t map, mach_vm_offset_t start, mach_vm_size
  	return KERN_SUCCESS;
  };
  
@@ -509,7 +561,7 @@ index 5fbb90d..215bfd5 100644
  };
  
  kern_return_t mach_vm_read_list(vm_map_t map, mach_vm_read_entry_t data_list, natural_t count) {
-@@ -1196,7 +1436,7 @@ kern_return_t mach_vm_region(vm_map_t map, mach_vm_offset_t* address, mach_vm_si
+@@ -1196,7 +1445,7 @@ kern_return_t mach_vm_region(vm_map_t map, mach_vm_offset_t* address, mach_vm_si
  			}
  
  			*address = region_info.start_address;
@@ -518,7 +570,7 @@ index 5fbb90d..215bfd5 100644
  
  			if (flavor == VM_REGION_BASIC_INFO_64) {
  				vm_region_basic_info_64_t out = (vm_region_basic_info_64_t)info;
-@@ -1296,7 +1536,7 @@ kern_return_t mach_vm_region_recurse(vm_map_t map, mach_vm_address_t* address, m
+@@ -1296,7 +1545,7 @@ kern_return_t mach_vm_region_recurse(vm_map_t map, mach_vm_address_t* address, m
  	}
  
  	*address = region_info.start_address;
@@ -527,7 +579,7 @@ index 5fbb90d..215bfd5 100644
  
  	if (*infoCnt == VM_REGION_SUBMAP_SHORT_INFO_COUNT_64) {
  		vm_region_submap_info_64_t out = (vm_region_submap_info_64_t)info;
-@@ -1329,27 +1569,43 @@ out:
+@@ -1329,27 +1578,43 @@ out:
  	return kr;
  };
  
@@ -556,12 +608,12 @@ index 5fbb90d..215bfd5 100644
 +	size_t seg_cap = 0;
 +	vm_map_address_t target_addr = 0;
 +	bool target_reserved = false;
-+
-+	(void)mask;
-+	(void)inheritance;
  
 -	uintptr_t end_memaddr = mach_vm_round_page(memory_address + size);
 -	uintptr_t start_memaddr = mach_vm_trunc_page(memory_address);
++	(void)mask;
++	(void)inheritance;
++
 +	// Anonymous guest mmap and the file mapping hooks use host pages. The XNU
 +	// build can use a larger PAGE_MASK, moving the first byte of a remap and
 +	// replacing unrelated pages on both sides of the requested range.
@@ -584,7 +636,7 @@ index 5fbb90d..215bfd5 100644
  	}
  
  	if (region_info.protection & dtape_memory_protection_read) {
-@@ -1365,91 +1621,195 @@ static kern_return_t mach_vm_remap_external_shared(vm_map_t target_map, mach_vm_
+@@ -1365,91 +1630,195 @@ static kern_return_t mach_vm_remap_external_shared(vm_map_t target_map, mach_vm_
  		vm_prot |= VM_PROT_EXECUTE;
  	}
  
@@ -846,7 +898,7 @@ index 5fbb90d..215bfd5 100644
  	*max_protection = VM_PROT_ALL;
  	*cur_protection = vm_prot;
  	*address = target_addr;
-@@ -1459,28 +1819,10 @@ src_setup_done:
+@@ -1459,28 +1828,10 @@ src_setup_done:
  	}
  
  out:
@@ -878,7 +930,7 @@ index 5fbb90d..215bfd5 100644
  	return kr;
  };
  
-@@ -1654,7 +1996,9 @@ kern_return_t vm_map_page_query_internal(vm_map_t target_map, vm_map_offset_t of
+@@ -1654,7 +2005,9 @@ kern_return_t vm_map_page_query_internal(vm_map_t target_map, vm_map_offset_t of
  };
  
  kern_return_t vm_map_purgable_control(vm_map_t map, vm_map_offset_t address, vm_purgable_t control, int* state) {
@@ -889,7 +941,7 @@ index 5fbb90d..215bfd5 100644
  };
  
  kern_return_t vm_map_region(vm_map_t map, vm_map_offset_t* address, vm_map_size_t* size, vm_region_flavor_t flavor, vm_region_info_t info, mach_msg_type_number_t* count, mach_port_t* object_name) {
-@@ -2072,3 +2416,94 @@ convert_port_entry_to_map(
+@@ -2072,3 +2425,94 @@ convert_port_entry_to_map(
  }
  
  // </copied>

@@ -1,26 +1,41 @@
 """simctl-style CLI controller for a running native iOS 27 session on Android.
 
 Talks to the staged Galaxy host via ADB:
-- openurl <url>           Open a URL in Safari or its registered iOS app
-- launch <bundle-id>      Launch any installed iOS app via FrontBoard
-- location <lat> <lon>    Simulate GPS coordinates (requires locationd / --full)
-- screenshot <path.png>   Capture the current 1206x2622 iOS framebuffer as PNG
-- button <name>           Press home | volup | voldown | lock
-- tap <x> <y>             Tap normalized coordinates (0.0..1.0)
-- type <text> [--submit]  Send UTF-8 text (and optional Return) via textinput.sock
-- stats [--report]        Show live Galaxy S25+ battery/CPU stats or session index
+- openurl <url>             Open a URL in Safari or its registered iOS app
+- launch <bundle-id>        Launch any installed iOS app via FrontBoard (returns PID)
+- terminate <bundle-id>     Terminate a running iOS app via FrontBoard / RunningBoard
+- listapps [--json]         List all installed iOS 27 apps via LaunchServices
+- container <bundle-id>     Show app bundle & data container paths
+- install <local.app>       Upload and install an arm64 iOS Simulator .app bundle
+- uninstall <bundle-id>     Uninstall an installed app
+- push <bundle-id> ...      Send a local iOS push notification (UNUserNotificationCenter)
+- addmedia <file>...        Import local images/videos into the iOS 27 Photos library
+- location ...              Simulate GPS coordinates, scenarios, or --clear / --list
+- xpcping <service>         Probe a live Mach/XPC service inside the guest
+- frontmost [pid...]        Query RunningBoard foreground/scene visibility state
+- stderr-progs [LIST]       Enable/clear per-app stderr/os_log capture (ios27-stderr-progs)
+- screenshot <path.png>     Capture the current 1206x2622 iOS framebuffer as PNG
+- button <name>             Press home | side | lock | volup | voldown | siri | action | appswitcher | shake
+- rotate left|right         Rotate iOS device orientation
+- orientation <name>        Set portrait | portraitUpsideDown | landscapeLeft | landscapeRight
+- biometric <action>        Simulate Face ID: match | nomatch | enroll
+- tap <x> <y>               Tap normalized coordinates (0.0..1.0)
+- type <text> [--submit]    Send UTF-8 text (and optional Return) via textinput.sock
+- stats [--report]          Show live Galaxy S25+ battery/CPU stats or session index
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import io
 import json
 from pathlib import Path
 import secrets
 import struct
 import subprocess
 import sys
+import tarfile
 import time
 import zlib
 
@@ -32,6 +47,14 @@ from ios27_telemetry import sample_device, update_index
 
 PACKAGE = 'org.ios27.host'
 DATA_REL = 'files/ios27-device-ui/data'
+OPENURL_LOG_REL = f'{DATA_REL}/var/log/x86sim-openurl.log'
+
+
+def runas_out(serial: str, *cmd: str, timeout: int = 15) -> bytes:
+    return subprocess.check_output(
+        ['adb', '-s', serial, 'exec-out', 'run-as', PACKAGE, *cmd],
+        timeout=timeout,
+    )
 
 
 def send_hid(serial: str, lines: list[str]) -> None:
@@ -44,9 +67,12 @@ def send_hid(serial: str, lines: list[str]) -> None:
 
 
 def send_openurl_line(serial: str, line: str) -> None:
+    # Atomic write + rename into x86sim-openurl so watchThread wakes cleanly via inotify.
     subprocess.run(
         ['adb', '-s', serial, 'shell', '-T',
-         f'run-as {PACKAGE} sh -c "mkdir -p {DATA_REL}/tmp && cat > {DATA_REL}/tmp/x86sim-openurl"'],
+         f'run-as {PACKAGE} sh -c "mkdir -p {DATA_REL}/tmp && '
+         f'cat > {DATA_REL}/tmp/x86sim-openurl.new && '
+         f'mv -f {DATA_REL}/tmp/x86sim-openurl.new {DATA_REL}/tmp/x86sim-openurl"'],
         input=(line + '\n').encode('utf-8'), check=True, timeout=10,
     )
 
@@ -57,11 +83,94 @@ def send_openurl_req(serial: str, payload: dict) -> str:
     return rid
 
 
-def capture_png(serial: str, out_path: Path) -> tuple[int, int]:
-    raw = subprocess.check_output(
-        ['adb', '-s', serial, 'exec-out', 'run-as', PACKAGE, 'cat', f'{DATA_REL}/framebuffer.bgra'],
-        timeout=20,
+def wait_openurl_result(serial: str, rid: str, timeout_s: float = 35.0) -> dict | None:
+    """Poll x86sim-openurl.log for `result <rid> <json>`."""
+    prefix = f'result {rid} '
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            tail = runas_out(serial, 'tail', '-n', '40', OPENURL_LOG_REL, timeout=10).decode('utf-8', errors='replace')
+            for line in reversed(tail.splitlines()):
+                if line.startswith(prefix):
+                    try:
+                        return json.loads(line[len(prefix):])
+                    except json.JSONDecodeError:
+                        return {'ok': False, 'raw': line[len(prefix):]}
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return None
+
+
+def openurl_request(serial: str, payload: dict, *, timeout_s: float = 35.0) -> tuple[str, dict | None]:
+    rid = send_openurl_req(serial, payload)
+    return rid, wait_openurl_result(serial, rid, timeout_s=timeout_s)
+
+
+def query_frontmost(serial: str, pids: list[int] | None = None, timeout_s: float = 10.0) -> str:
+    body = '\n'.join(str(p) for p in (pids or [])) + '\n'
+    subprocess.run(
+        ['adb', '-s', serial, 'shell', '-T',
+         f'run-as {PACKAGE} sh -c "rm -f {DATA_REL}/tmp/x86sim-frontmost && '
+         f'mkdir -p {DATA_REL}/tmp && cat > {DATA_REL}/tmp/x86sim-frontmost.req.new && '
+         f'mv -f {DATA_REL}/tmp/x86sim-frontmost.req.new {DATA_REL}/tmp/x86sim-frontmost.req"'],
+        input=body.encode('utf-8'), check=True, timeout=10,
     )
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        r = subprocess.run(
+            ['adb', '-s', serial, 'exec-out', 'run-as', PACKAGE, 'sh', '-c',
+             f'test -f {DATA_REL}/tmp/x86sim-frontmost && cat {DATA_REL}/tmp/x86sim-frontmost'],
+            capture_output=True, timeout=5,
+        )
+        if r.returncode == 0 and r.stdout:
+            return r.stdout.decode('utf-8', errors='replace')
+        time.sleep(0.4)
+    return ''
+
+
+def upload_directory_tar(serial: str, local_dir: Path, remote_parent_rel: str) -> str:
+    """Stream a local directory (e.g. Foo.app) into the device data container via tar."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w') as tf:
+        tf.add(local_dir, arcname=local_dir.name)
+    subprocess.run(
+        ['adb', '-s', serial, 'shell', '-T',
+         f'run-as {PACKAGE} sh -c "mkdir -p {remote_parent_rel} && tar -xf - -C {remote_parent_rel}"'],
+        input=buf.getvalue(), check=True, timeout=120,
+    )
+    return f'{remote_parent_rel}/{local_dir.name}'
+
+
+def upload_file(serial: str, local_file: Path, remote_rel: str) -> None:
+    parent = remote_rel.rsplit('/', 1)[0]
+    subprocess.run(
+        ['adb', '-s', serial, 'shell', '-T',
+         f'run-as {PACKAGE} sh -c "mkdir -p {parent} && cat > {remote_rel}"'],
+        input=local_file.read_bytes(), check=True, timeout=60,
+    )
+
+
+def build_push_payload(title: str | None, body: str | None, *,
+                       subtitle: str | None = None, badge: int | None = None,
+                       sound: str | None = None) -> dict:
+    alert: dict[str, str] = {}
+    if title:
+        alert['title'] = title
+    if subtitle:
+        alert['subtitle'] = subtitle
+    if body:
+        alert['body'] = body
+    aps: dict[str, object] = {'alert': alert or {'body': 'Notification'}}
+    if badge is not None:
+        aps['badge'] = badge
+    if sound:
+        aps['sound'] = sound
+    return {'aps': aps}
+
+
+def capture_png(serial: str, out_path: Path) -> tuple[int, int]:
+    raw = runas_out(serial, 'cat', f'{DATA_REL}/framebuffer.bgra', timeout=20)
     if len(raw) < 16:
         raise RuntimeError('framebuffer.bgra too small or missing')
     w, h, stride, seq = struct.unpack_from('<IIII', raw, 0)
@@ -98,7 +207,21 @@ def send_text(serial: str, text: str, *, submit: bool = False) -> None:
     )
 
 
+def format_apps_table(apps: dict[str, dict]) -> str:
+    rows = []
+    for bid in sorted(apps):
+        info = apps[bid] or {}
+        name = (info.get('CFBundleDisplayName') or info.get('CFBundleExecutable') or '').strip('\u200e\u200f\ufeff ')
+        kind = info.get('ApplicationType') or ''
+        rows.append(f'{bid:<44s} {kind:<8s} {name}')
+    return '\n'.join(rows)
+
+
 def main(argv: list[str] | None = None) -> None:
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'):
+        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', help='ADB device serial')
     parser.add_argument('--kit', type=Path, default=KIT)
@@ -109,17 +232,74 @@ def main(argv: list[str] | None = None) -> None:
 
     p_app = sub.add_parser('launch', help='launch an iOS app by bundle identifier')
     p_app.add_argument('bundle_id')
+    p_app.add_argument('--terminate', action='store_true', help='terminate running instance first')
+    p_app.add_argument('--stdout', help='device-relative path for stdout capture (e.g. tmp/app.out)')
+    p_app.add_argument('--stderr', help='device-relative path for stderr capture (e.g. tmp/app.err)')
+    p_app.add_argument('--arg', action='append', default=[], help='argument to pass to the app')
+    p_app.add_argument('--fire-and-forget', action='store_true', help='do not wait for FrontBoard reply')
 
-    p_loc = sub.add_parser('location', help='simulate GPS coordinates (lat lon) or --clear')
+    p_term = sub.add_parser('terminate', help='terminate a running iOS app')
+    p_term.add_argument('bundle_id')
+
+    p_list = sub.add_parser('listapps', help='list all installed iOS 27 apps')
+    p_list.add_argument('--json', action='store_true', dest='as_json')
+
+    p_cont = sub.add_parser('container', help='show app bundle and data container paths')
+    p_cont.add_argument('bundle_id')
+
+    p_inst = sub.add_parser('install', help='upload and install a local arm64 simulator .app bundle')
+    p_inst.add_argument('app_bundle', type=Path)
+
+    p_uninst = sub.add_parser('uninstall', help='uninstall an installed app by bundle identifier')
+    p_uninst.add_argument('bundle_id')
+
+    p_push = sub.add_parser('push', help='send a local iOS push notification to an app')
+    p_push.add_argument('bundle_id')
+    p_push.add_argument('--title', help='notification title')
+    p_push.add_argument('--subtitle', help='notification subtitle')
+    p_push.add_argument('--body', help='notification body')
+    p_push.add_argument('--badge', type=int, help='app icon badge number')
+    p_push.add_argument('--sound', help='sound name (e.g. default)')
+    p_push.add_argument('--payload', type=Path, help='raw JSON payload file with {"aps": ...}')
+
+    p_media = sub.add_parser('addmedia', help='import images/videos into the iOS 27 Photos library')
+    p_media.add_argument('files', nargs='+', type=Path)
+
+    p_loc = sub.add_parser('location', help='simulate GPS coordinates, scenarios, --list, or --clear')
     p_loc.add_argument('lat', type=float, nargs='?')
     p_loc.add_argument('lon', type=float, nargs='?')
     p_loc.add_argument('--clear', action='store_true')
+    p_loc.add_argument('--list', action='store_true', dest='list_scenarios')
+    p_loc.add_argument('--scenario', help='run a built-in Apple CoreLocation scenario by name')
+
+    p_xpc = sub.add_parser('xpcping', help='ping a Mach/XPC service inside the guest')
+    p_xpc.add_argument('service')
+
+    p_fm = sub.add_parser('frontmost', help='query RunningBoard frontmost app & scene visibility')
+    p_fm.add_argument('pids', nargs='*', type=int)
+
+    p_sp = sub.add_parser('stderr-progs', help='set or clear data/tmp/ios27-stderr-progs')
+    p_sp.add_argument('programs', nargs='?', help='comma-separated process names (append + for debug)')
+    p_sp.add_argument('--clear', action='store_true')
 
     p_shot = sub.add_parser('screenshot', help='capture current iOS framebuffer to PNG')
     p_shot.add_argument('output', type=Path)
 
-    p_btn = sub.add_parser('button', help='press a hardware button')
-    p_btn.add_argument('name', choices=('home', 'volup', 'voldown', 'lock'))
+    p_btn = sub.add_parser('button', help='press a hardware button or trigger a system action')
+    p_btn.add_argument('name', choices=(
+        'home', 'side', 'lock', 'volup', 'voldown', 'siri', 'action', 'appswitcher', 'shake',
+    ))
+
+    p_rot = sub.add_parser('rotate', help='rotate device orientation left or right')
+    p_rot.add_argument('direction', choices=('left', 'right'))
+
+    p_ori = sub.add_parser('orientation', help='set explicit iOS device orientation')
+    p_ori.add_argument('value', choices=(
+        'portrait', 'portraitUpsideDown', 'landscapeLeft', 'landscapeRight',
+    ))
+
+    p_bio = sub.add_parser('biometric', help='simulate Face ID match, nomatch, or enroll')
+    p_bio.add_argument('action', choices=('match', 'nomatch', 'enroll'))
 
     p_tap = sub.add_parser('tap', help='tap normalized coordinates (0.0..1.0)')
     p_tap.add_argument('x', type=float)
@@ -146,25 +326,118 @@ def main(argv: list[str] | None = None) -> None:
         send_openurl_line(serial, args.url)
         print(f'Sent openurl: {args.url}')
     elif args.cmd == 'launch':
-        send_openurl_line(serial, f'app {args.bundle_id}')
-        print(f'Launched app: {args.bundle_id}')
+        if args.fire_and_forget and not (args.stdout or args.stderr or args.terminate or args.arg):
+            send_openurl_line(serial, f'app {args.bundle_id}')
+            print(f'Launched app: {args.bundle_id}')
+        else:
+            req: dict[str, object] = {'cmd': 'launch', 'bundle': args.bundle_id}
+            if args.terminate:
+                req['terminate'] = True
+            if args.stdout:
+                req['stdout'] = args.stdout
+            if args.stderr:
+                req['stderr'] = args.stderr
+            if args.arg:
+                req['args'] = args.arg
+            rid, res = openurl_request(serial, req, timeout_s=40.0)
+            print(json.dumps(res or {'ok': False, 'error': 'timeout', 'req': rid}, indent=2))
+    elif args.cmd == 'terminate':
+        rid, res = openurl_request(serial, {'cmd': 'terminate', 'bundle': args.bundle_id}, timeout_s=20.0)
+        print(json.dumps(res or {'ok': False, 'error': 'timeout', 'req': rid}, indent=2))
+    elif args.cmd == 'listapps':
+        rid, res = openurl_request(serial, {'cmd': 'listapps'}, timeout_s=25.0)
+        if not res or not res.get('ok'):
+            print(json.dumps(res or {'ok': False, 'error': 'timeout', 'req': rid}, indent=2))
+            raise SystemExit(1)
+        if args.as_json:
+            print(json.dumps(res['apps'], indent=2))
+        else:
+            print(format_apps_table(res['apps']))
+            print(f'\nTotal: {len(res["apps"])} installed app(s)')
+    elif args.cmd == 'container':
+        rid, res = openurl_request(serial, {'cmd': 'container', 'bundle': args.bundle_id}, timeout_s=20.0)
+        print(json.dumps(res or {'ok': False, 'error': 'timeout', 'req': rid}, indent=2))
+    elif args.cmd == 'install':
+        bundle = args.app_bundle.resolve(strict=True)
+        if not bundle.is_dir() or bundle.suffix != '.app':
+            parser.error(f'expected an .app bundle directory: {bundle}')
+        stage_dir = f'{DATA_REL}/tmp/install-{secrets.token_hex(4)}'
+        staged_rel = upload_directory_tar(serial, bundle, stage_dir)
+        guest_rel = staged_rel.removeprefix(f'{DATA_REL}/')
+        send_openurl_line(serial, f'install {guest_rel}')
+        print(f'Uploaded {bundle.name} -> {guest_rel} and requested install')
+    elif args.cmd == 'uninstall':
+        send_openurl_line(serial, f'uninstall {args.bundle_id}')
+        print(f'Requested uninstall: {args.bundle_id}')
+    elif args.cmd == 'push':
+        if args.payload:
+            payload = json.loads(args.payload.read_text(encoding='utf-8'))
+        else:
+            payload = build_push_payload(args.title, args.body, subtitle=args.subtitle,
+                                         badge=args.badge, sound=args.sound)
+        rid, res = openurl_request(serial, {'cmd': 'push', 'bundle': args.bundle_id, 'payload': payload}, timeout_s=20.0)
+        print(json.dumps(res or {'ok': False, 'error': 'timeout', 'req': rid}, indent=2))
+    elif args.cmd == 'addmedia':
+        stage = f'tmp/media-{secrets.token_hex(4)}'
+        rel_paths = []
+        for f in args.files:
+            src = f.resolve(strict=True)
+            remote_rel = f'{DATA_REL}/{stage}/{src.name}'
+            upload_file(serial, src, remote_rel)
+            rel_paths.append(f'{stage}/{src.name}')
+        rid, res = openurl_request(serial, {'cmd': 'addmedia', 'paths': rel_paths}, timeout_s=30.0)
+        print(json.dumps(res or {'ok': False, 'error': 'timeout', 'req': rid}, indent=2))
     elif args.cmd == 'location':
         if args.clear:
-            rid = send_openurl_req(serial, {'cmd': 'location', 'clear': True})
-            print(f'Cleared simulated location (req {rid})')
+            req = {'cmd': 'location', 'clear': True}
+        elif args.list_scenarios:
+            req = {'cmd': 'location', 'list': True}
+        elif args.scenario:
+            req = {'cmd': 'location', 'scenario': args.scenario}
         else:
             if args.lat is None or args.lon is None:
-                parser.error('specify lat lon or --clear')
-            rid = send_openurl_req(serial, {'cmd': 'location', 'lat': args.lat, 'lon': args.lon})
-            print(f'Set simulated location {args.lat}, {args.lon} (req {rid})')
+                parser.error('specify lat lon, --scenario NAME, --list, or --clear')
+            req = {'cmd': 'location', 'lat': args.lat, 'lon': args.lon}
+        rid, res = openurl_request(serial, req, timeout_s=20.0)
+        print(json.dumps(res or {'ok': False, 'error': 'timeout', 'req': rid}, indent=2))
+    elif args.cmd == 'xpcping':
+        rid, res = openurl_request(serial, {'cmd': 'xpcping', 'service': args.service}, timeout_s=15.0)
+        print(json.dumps(res or {'ok': False, 'error': 'timeout', 'req': rid}, indent=2))
+    elif args.cmd == 'frontmost':
+        print(query_frontmost(serial, args.pids).rstrip())
+    elif args.cmd == 'stderr-progs':
+        if args.clear or not args.programs:
+            subprocess.run(['adb', '-s', serial, 'shell', f'run-as {PACKAGE} rm -f {DATA_REL}/tmp/ios27-stderr-progs'],
+                           check=True, timeout=10)
+            print('Cleared ios27-stderr-progs')
+        else:
+            subprocess.run(
+                ['adb', '-s', serial, 'shell', '-T',
+                 f'run-as {PACKAGE} sh -c "mkdir -p {DATA_REL}/tmp && cat > {DATA_REL}/tmp/ios27-stderr-progs"'],
+                input=(args.programs.strip() + '\n').encode('utf-8'), check=True, timeout=10,
+            )
+            print(f'Set ios27-stderr-progs={args.programs.strip()}')
     elif args.cmd == 'screenshot':
         sz, seq = capture_png(serial, args.output)
         print(f'Saved {args.output} ({sz} B, seq={seq})')
     elif args.cmd == 'button':
-        send_hid(serial, [f'button {args.name} down'])
-        time.sleep(0.08)
-        send_hid(serial, [f'button {args.name} up'])
-        print(f'Pressed button: {args.name}')
+        if args.name in ('appswitcher', 'shake'):
+            send_hid(serial, [args.name])
+        else:
+            btn = 'side' if args.name == 'lock' else args.name
+            send_hid(serial, [f'button {btn} down'])
+            time.sleep(0.08)
+            send_hid(serial, [f'button {btn} up'])
+        print(f'Sent button/action: {args.name}')
+    elif args.cmd == 'rotate':
+        send_hid(serial, [f'rotate {args.direction}'])
+        print(f'Rotated: {args.direction}')
+    elif args.cmd == 'orientation':
+        send_hid(serial, [f'orientation {args.value}'])
+        print(f'Orientation: {args.value}')
+    elif args.cmd == 'biometric':
+        send_hid(serial, [f'biometric {args.action}'])
+        print(f'Biometric: {args.action}')
     elif args.cmd == 'tap':
         send_hid(serial, [f'touch down {args.x:.6f} {args.y:.6f} none'])
         time.sleep(0.08)

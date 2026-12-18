@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -21,7 +22,9 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -51,7 +54,9 @@ public final class NativeFrameActivity extends Activity {
     private long lastFallbackCheck;
     private ImageView image;
     private TextView status;
+    private View quickControls;
     private boolean diagnostics;
+    private long lastThreeFingerMs;
     private final Bitmap[] bitmaps = new Bitmap[3];
     private int bitmapSlot;
     private int frameWidth, frameHeight, pointer = -1, secondPointer = -1;
@@ -134,6 +139,10 @@ public final class NativeFrameActivity extends Activity {
         status.setPadding(pad, pad, pad, pad);
         status.setText("Waiting for a native simulator frame…");
         root.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        quickControls = buildQuickControls();
+        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        barLp.bottomMargin = Math.round(28 * getResources().getDisplayMetrics().density);
+        root.addView(quickControls, barLp);
         if (Build.VERSION.SDK_INT >= 29) {
             // Exclude a 40dp strip along the lower-mid left/right edges from Android's
             // system back gesture so iOS swipe-back gestures reach the guest cleanly.
@@ -164,6 +173,10 @@ public final class NativeFrameActivity extends Activity {
                 am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
                         up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
             }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_MENU && event.getRepeatCount() == 0) {
+            toggleQuickControls();
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && event.getRepeatCount() == 0) {
@@ -285,9 +298,80 @@ public final class NativeFrameActivity extends Activity {
         }
     }
 
+    private void tapGuestButton(String name) {
+        if (input == null) return;
+        input.sendButton(name, true);
+        image.postDelayed(() -> { if (input != null) input.sendButton(name, false); }, 80L);
+    }
+
+    private View buildQuickControls() {
+        float d = getResources().getDisplayMetrics().density;
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setVisibility(View.GONE);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        int pad = Math.round(8 * d);
+        row.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xd818181b);
+        bg.setCornerRadius(24 * d);
+        bg.setStroke(Math.max(1, Math.round(d)), 0x44ffffff);
+        row.setBackground(bg);
+        addQuickButton(row, "Home", () -> tapGuestButton("home"));
+        addQuickButton(row, "Apps", () -> { if (input != null) input.sendAction("appswitcher"); });
+        addQuickButton(row, "Lock", () -> tapGuestButton("side"));
+        addQuickButton(row, "Siri", () -> tapGuestButton("siri"));
+        addQuickButton(row, "Rotate", () -> { if (input != null) input.sendAction("rotate right"); });
+        addQuickButton(row, "Face ID", () -> { if (input != null) input.sendAction("biometric match"); });
+        addQuickButton(row, "Shake", () -> { if (input != null) input.sendAction("shake"); });
+        addQuickButton(row, "Hide", this::toggleQuickControls);
+        scroll.addView(row);
+        return scroll;
+    }
+
+    private void addQuickButton(LinearLayout row, String label, Runnable action) {
+        float d = getResources().getDisplayMetrics().density;
+        TextView btn = new TextView(this);
+        btn.setText(label);
+        btn.setTextColor(Color.WHITE);
+        btn.setTextSize(12);
+        btn.setGravity(Gravity.CENTER);
+        int hPad = Math.round(11 * d), vPad = Math.round(7 * d);
+        btn.setPadding(hPad, vPad, hPad, vPad);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(0x33ffffff);
+        pill.setCornerRadius(16 * d);
+        btn.setBackground(pill);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(Math.round(3 * d), 0, Math.round(3 * d), 0);
+        btn.setOnClickListener(v -> action.run());
+        row.addView(btn, lp);
+    }
+
+    private void toggleQuickControls() {
+        if (quickControls == null) return;
+        boolean show = quickControls.getVisibility() != View.VISIBLE;
+        quickControls.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
     private boolean touch(MotionEvent event) {
         if (!active || frameWidth == 0 || image.getWidth() == 0 || image.getHeight() == 0) return false;
         int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() >= 3) {
+            long now = System.currentTimeMillis();
+            if (now - lastThreeFingerMs > 600L) {
+                lastThreeFingerMs = now;
+                if (secondPointer != -1) {
+                    input.sendPair(TouchStream.Phase.UP, touchX, touchY, touchX, touchY);
+                } else if (pointer != -1) {
+                    input.send(TouchStream.Phase.UP, touchX, touchY, edge);
+                }
+                pointer = secondPointer = -1;
+                toggleQuickControls();
+            }
+            return true;
+        }
         if (action == MotionEvent.ACTION_DOWN) {
             pointer = event.getPointerId(0);
             secondPointer = -1;

@@ -47,13 +47,17 @@ final class TouchStream implements AutoCloseable {
         }
         static Event button(String name, boolean down) {
             if (!("volup".equals(name) || "voldown".equals(name) ||
-                  "home".equals(name) || "side".equals(name))) {
+                  "home".equals(name) || "side".equals(name) ||
+                  "siri".equals(name) || "action".equals(name))) {
                 throw new IllegalArgumentException("Invalid button");
             }
             return new Event("button " + name + (down ? " down\n" : " up\n"));
         }
         static Event action(String name) {
-            if (!("shake".equals(name) || "appswitcher".equals(name))) {
+            if (!("shake".equals(name) || "appswitcher".equals(name) ||
+                  "rotate left".equals(name) || "rotate right".equals(name) ||
+                  "biometric match".equals(name) || "biometric nomatch".equals(name) ||
+                  "biometric enroll".equals(name))) {
                 throw new IllegalArgumentException("Invalid action");
             }
             return new Event(name + "\n");

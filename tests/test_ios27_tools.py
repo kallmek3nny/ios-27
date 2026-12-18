@@ -201,12 +201,29 @@ class TestBatteryCpuTelemetry(unittest.TestCase):
 
 
 class TestCtlModule(unittest.TestCase):
-    def test_ctl_imports_and_help_commands(self):
+    def test_ctl_imports_and_helpers(self):
         ctl = load_module('ios27_ctl_testmod', 'ios27-ctl.py')
         self.assertTrue(callable(ctl.send_openurl_line))
         self.assertTrue(callable(ctl.send_openurl_req))
+        self.assertTrue(callable(ctl.openurl_request))
+        self.assertTrue(callable(ctl.query_frontmost))
         self.assertTrue(callable(ctl.capture_png))
         self.assertTrue(callable(ctl.send_text))
+        payload = ctl.build_push_payload('iOS 27', 'Hello S25+', subtitle='Native', badge=3, sound='default')
+        self.assertEqual(payload, {
+            'aps': {
+                'alert': {'title': 'iOS 27', 'subtitle': 'Native', 'body': 'Hello S25+'},
+                'badge': 3,
+                'sound': 'default',
+            }
+        })
+        table = ctl.format_apps_table({
+            'com.apple.Maps': {'CFBundleDisplayName': 'Maps', 'ApplicationType': 'System'},
+            'com.apple.DocumentsApp': {'CFBundleDisplayName': 'Files', 'ApplicationType': 'System'},
+        })
+        self.assertIn('com.apple.DocumentsApp', table)
+        self.assertIn('com.apple.Maps', table)
+        self.assertLess(table.index('DocumentsApp'), table.index('Maps'))
 
 
 if __name__ == '__main__':

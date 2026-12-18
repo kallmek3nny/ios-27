@@ -35,17 +35,22 @@ SYSTEM_SERVICES = (
 SYSTEM_ANGELS = ('com.apple.PosterBoard', 'com.apple.PhotosViewService')
 FULL_EXTRA_SERVICES = (
     'com.apple.installcoordinationd', 'com.apple.mobiletimerd', 'com.apple.locationd',
-    'com.apple.assistantd', 'com.apple.mobileassetd', 'com.apple.assetsubscriptiond',
-    'com.apple.corespeechd', 'com.apple.siriinferenced',
-    'com.apple.siriknowledged', 'com.apple.siriactionsd',
     'com.apple.financed', 'com.apple.passd', 'com.apple.finhealthd', 'com.apple.healthd', 'com.apple.healthappd',
     'com.apple.StatusKitAgent', 'com.apple.sharingd',
     'com.apple.CoreAuthentication.daemon', 'com.apple.storekitd', 'com.apple.quicklook.ThumbnailsAgent',
-    'com.apple.midiserver-sim', 'com.apple.wcd', 'com.apple.voiced', 'com.apple.accessibility.axassetsd',
+    'com.apple.midiserver-sim', 'com.apple.wcd', 'com.apple.voiced',
     'com.apple.GameController.gamecontrollerd', 'com.apple.PointerUI.pointeruid', 'com.apple.DragUI.druid',
-    'com.apple.accountsd', 'com.apple.syncdefaultsd', 'com.apple.ctkd',
+    'com.apple.nanotimekitcompaniond', 'com.apple.accountsd', 'com.apple.syncdefaultsd', 'com.apple.ctkd',
 )
-FULL_EXTRA_ANGELS = ('com.apple.campo', 'com.apple.sharinguiservice', 'com.apple.LocalAuthenticationUIService')
+FULL_EXTRA_ANGELS = ('com.apple.sharinguiservice', 'com.apple.LocalAuthenticationUIService')
+# Siri / MobileAsset / TTS download daemons (~870 MB UAF speech models + SiriAUSP/MauiAUSP/MacinTalkAUSP).
+# Opt-in via --siri so --full stays within Android's LMKD memory budget on 12 GB phones.
+SIRI_SERVICES = (
+    'com.apple.assistantd', 'com.apple.mobileassetd', 'com.apple.assetsubscriptiond',
+    'com.apple.corespeechd', 'com.apple.sirittsd', 'com.apple.siriinferenced',
+    'com.apple.siriknowledged', 'com.apple.siriactionsd', 'com.apple.accessibility.axassetsd',
+)
+SIRI_ANGELS = ('com.apple.campo',)
 
 
 def main():
@@ -64,8 +69,10 @@ def main():
     parser.add_argument('--openurl', action='store_true', help='enable in-guest openurl helper for URL/app launching via data/tmp/x86sim-openurl')
     parser.add_argument('--fpsim2host', action='store_true', help='enable FileProvider sim2host helper for Files app')
     parser.add_argument('--full', action='store_true', help='enable the full native iOS 27 stack (Metal GPU, network, audio, keyboard, all system services)')
+    parser.add_argument('--siri', action='store_true', help='also enable Siri/TTS/MobileAsset daemons (heavier RAM/asset downloads)')
     parser.add_argument('--trace', action='store_true', help='capture native app faults')
     parser.add_argument('--snapshot-seconds', type=int, help='capture a guest thread snapshot at this time, implies --trace')
+    parser.add_argument('--fps', type=int, help='display pacing rate in Hz (SIMFB_HZ; default 30 headless, 60 interactive)')
     parser.add_argument('--headless', action='store_true', help='leave Android in the background')
     parser.add_argument('--recover', metavar='SESSION', help='restore files from an interrupted session and exit')
     args = parser.parse_args()
@@ -103,6 +110,9 @@ def main():
         if args.full:
             services += FULL_EXTRA_SERVICES
             angels += FULL_EXTRA_ANGELS
+        if args.siri:
+            services += SIRI_SERVICES
+            angels += SIRI_ANGELS
         if args.network:
             for name in ('guest-network-store-simulator', 'guest-network-store-simulator-build.json',
                          'guest-network-start-build.json', 'android-simulator-dns', 'android-simulator-dns.json'):
@@ -114,11 +124,18 @@ def main():
                          'com.apple.SafariBookmarksSyncAgent')
         options = [
             'got-check', '--iokitsimd', '--iokitsimd-launcher=ios27-iokit-service',
-            '--drain-syslog', '--nonblocking-syslog', '--enable-os-activity',
+            '--drain-syslog', '--nonblocking-syslog',
             '--bb-uisensor', '--universal-iosurface', '--dserver-log-level=error',
             '--dserver-log-bytes=65536', f'--seconds={args.seconds}',
             '--extra-daemons=' + ','.join(services),
         ]
+        if not (args.simshim or args.metal):
+            # Without simshim's os_state_add_handler dummy handle, PaperBoardUI needs os_activity enabled.
+            options.append('--enable-os-activity')
+        fps = args.fps if args.fps is not None else (30 if args.headless else 60)
+        if not 0 <= fps <= 120:
+            parser.error('--fps must be between 0 and 120')
+        options.append(f'--fps={fps}')
         if angels:
             options.append('--launch-angels=' + ','.join(angels))
         if args.metal:

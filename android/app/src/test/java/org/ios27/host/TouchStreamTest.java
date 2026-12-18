@@ -254,16 +254,29 @@ public final class TouchStreamTest {
             rig.stream.sendButton("volup", false);
             rig.stream.sendButton("voldown", true);
             rig.stream.sendButton("voldown", false);
+            rig.stream.sendButton("siri", true);
+            rig.stream.sendButton("siri", false);
+            rig.stream.sendButton("action", true);
+            rig.stream.sendButton("action", false);
             rig.stream.sendAction("shake");
             rig.stream.sendAction("appswitcher");
+            rig.stream.sendAction("rotate left");
+            rig.stream.sendAction("rotate right");
+            rig.stream.sendAction("biometric match");
+            rig.stream.sendAction("biometric nomatch");
+            rig.stream.sendAction("biometric enroll");
             rig.drained();
             rig.stream.stop(); await(peer.closed);
             List<String> commands = peer.commands();
-            check(commands.subList(2, 8).equals(List.of(
+            check(commands.subList(2, 17).equals(List.of(
                     "button volup down\n", "button volup up\n",
                     "button voldown down\n", "button voldown up\n",
-                    "shake\n", "appswitcher\n")),
-                    "volume button and action events delivered in order");
+                    "button siri down\n", "button siri up\n",
+                    "button action down\n", "button action up\n",
+                    "shake\n", "appswitcher\n",
+                    "rotate left\n", "rotate right\n",
+                    "biometric match\n", "biometric nomatch\n", "biometric enroll\n")),
+                    "hardware button, rotation, biometric and action events delivered in order");
             boolean rejected = false;
             try { rig.stream.sendButton("invalid", true); }
             catch (IllegalArgumentException ignored) { rejected = true; }
