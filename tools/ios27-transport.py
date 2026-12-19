@@ -768,6 +768,18 @@ try:
             environment['IOS_SIMULATOR_IOKITSIMD'] = '1'
         if fps_hz is not None and label == 'com.apple.backboardd':
             environment['SIMFB_HZ'] = str(int(fps_hz) if fps_hz.is_integer() else fps_hz)
+        if os.environ.get('IOS27_BACKBOARD_ENV') and label == 'com.apple.backboardd':
+            for pair in os.environ['IOS27_BACKBOARD_ENV'].split(','):
+                if '=' in pair:
+                    ek, ev = pair.split('=', 1)
+                    if ek.strip():
+                        environment[ek.strip()] = ev.strip()
+        if os.environ.get('IOS27_CHILD_ENV') and label in ('com.apple.backboardd', 'com.apple.SpringBoard'):
+            for pair in os.environ['IOS27_CHILD_ENV'].split(','):
+                if '=' in pair:
+                    ek, ev = pair.split('=', 1)
+                    if ek.strip():
+                        environment[ek.strip()] = ev.strip()
         if variant == 'got-check-notify-queue' and label == 'com.apple.notifyd':
             environment['IOS27_NOTIFY_PUBLISHER_SERIAL'] = '1'
         if notify_barrier and label == 'com.apple.notifyd':
@@ -867,6 +879,12 @@ try:
                     bootstrap['Bootstrap'][key]['IOS27_EXTDIAG'] = os.environ['IOS27_EXTDIAG']
                 if os.environ.get('IOS27_SIGUSR2_BT'):
                     bootstrap['Bootstrap'][key]['IOS27_SIGUSR2_BT'] = os.environ['IOS27_SIGUSR2_BT']
+                if os.environ.get('IOS27_CHILD_ENV'):
+                    for pair in os.environ['IOS27_CHILD_ENV'].split(','):
+                        if '=' in pair:
+                            ek, ev = pair.split('=', 1)
+                            if ek.strip():
+                                bootstrap['Bootstrap'][key][ek.strip()] = ev.strip()
         syslog_args.extend(['--sim-env', 'IOS_SIMULATOR_SYSLOG_SOCKET=' + socket_view])
     if text_input:
         name = 'ios27-text-input.dylib'

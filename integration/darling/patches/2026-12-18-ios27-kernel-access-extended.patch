@@ -1,0 +1,209 @@
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/access.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/access.h
+@@ -1,7 +1,10 @@
+ #ifndef LINUX_ACCESS_H
+ #define LINUX_ACCESS_H
+ 
++#include <stddef.h>
++
+ long sys_access(const char* filename, int amode);
++long sys_access_extended(const void* entries, size_t size, int* results, int uid);
+ 
+ #define LINUX_AT_FDCWD -100
+ 
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/access.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/access.c
+@@ -1,12 +1,183 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/unistd/access.h>
+ 
++#include <stddef.h>
++#include <stdint.h>
++#include <sys/errno.h>
++
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/conversion/errno.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/unistd/faccessat.h>
+ #include <darling/emulation/common/bsdthread/per_thread_wd.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ 
++#define DARLING_F_OK 0
++#define DARLING_X_OK (1 << 0)
++#define DARLING_W_OK (1 << 1)
++#define DARLING_R_OK (1 << 2)
++
++#define DARLING_READ_OK    (1 << 9)
++#define DARLING_WRITE_OK   (1 << 10)
++#define DARLING_EXECUTE_OK (1 << 11)
++#define DARLING_DELETE_OK  (1 << 12)
++#define DARLING_APPEND_OK  (1 << 13)
++#define DARLING_RMFILE_OK  (1 << 14)
++#define DARLING_RATTR_OK   (1 << 15)
++#define DARLING_WATTR_OK   (1 << 16)
++#define DARLING_REXT_OK    (1 << 17)
++#define DARLING_WEXT_OK    (1 << 18)
++#define DARLING_RPERM_OK   (1 << 19)
++#define DARLING_WPERM_OK   (1 << 20)
++#define DARLING_CHOWN_OK   (1 << 21)
++
++#define DARLING_ACCESS_EXTENDED_MASK ( \
++	DARLING_READ_OK | DARLING_WRITE_OK | DARLING_EXECUTE_OK | \
++	DARLING_DELETE_OK | DARLING_APPEND_OK | DARLING_RMFILE_OK | \
++	DARLING_RATTR_OK | DARLING_WATTR_OK | DARLING_REXT_OK | \
++	DARLING_WEXT_OK | DARLING_RPERM_OK | DARLING_WPERM_OK | \
++	DARLING_CHOWN_OK)
++
++struct darling_accessx_descriptor {
++	unsigned int ad_name_offset;
++	int ad_flags;
++	int ad_pad[2];
++};
++
++#define DARLING_ACCESSX_MAX_DESCRIPTORS 100
++#define DARLING_ACCESSX_MAX_TABLESIZE   (16 * 1024)
++
+ long sys_access(const char* filename, int amode)
+ {
+ 	return sys_faccessat(get_perthread_wd(), filename, amode, 0);
+ }
++
++static long access_check_parent_delete(int wd, const char* path)
++{
++	char parent[4096];
++	size_t len = 0;
++	while (path[len] != '\0' && len < sizeof(parent) - 1)
++		len++;
++	while (len > 1 && path[len - 1] == '/')
++		len--;
++	size_t slash = len;
++	while (slash > 0 && path[slash - 1] != '/')
++		slash--;
++	if (slash == 0) {
++		parent[0] = '.';
++		parent[1] = '\0';
++	} else if (slash == 1) {
++		parent[0] = '/';
++		parent[1] = '\0';
++	} else {
++		for (size_t k = 0; k < slash - 1; k++)
++			parent[k] = path[k];
++		parent[slash - 1] = '\0';
++	}
++	return sys_faccessat(wd, parent, DARLING_W_OK | DARLING_X_OK, 0);
++}
++
++long sys_access_extended(const void* entries, size_t size, int* results, int uid)
++{
++	(void)uid;
++
++	if (size > DARLING_ACCESSX_MAX_TABLESIZE)
++		return -ENOMEM;
++	if (size < sizeof(struct darling_accessx_descriptor) + 2)
++		return -EINVAL;
++	if (!entries || !results)
++		return -EFAULT;
++
++	const unsigned char* base = (const unsigned char*)entries;
++	const struct darling_accessx_descriptor* descs = (const struct darling_accessx_descriptor*)entries;
++
++	size_t desc_max = (size - 2) / sizeof(struct darling_accessx_descriptor);
++	size_t desc_actual = desc_max;
++
++	for (size_t i = 0; i < desc_actual; i++) {
++		unsigned int off = descs[i].ad_name_offset;
++		size_t j = off / sizeof(struct darling_accessx_descriptor);
++
++		if (j > desc_max || (j != 0 && j <= i))
++			return -EINVAL;
++		if ((size_t)off >= size)
++			return -EINVAL;
++		if (j == 0) {
++			if (i == 0 || off != 0)
++				return -EINVAL;
++			continue;
++		}
++		if (j < desc_actual)
++			desc_actual = j;
++	}
++
++	if (desc_actual == 0)
++		return -EINVAL;
++	if (desc_actual > DARLING_ACCESSX_MAX_DESCRIPTORS)
++		return -ENOMEM;
++
++	int wd = get_perthread_wd();
++	char cur_path[4096];
++	cur_path[0] = '\0';
++	int cur_path_err = 0;
++
++	for (size_t i = 0; i < desc_actual; i++) {
++		unsigned int off = descs[i].ad_name_offset;
++		if (off != 0) {
++			size_t avail = size - (size_t)off;
++			size_t n = 0;
++			cur_path_err = 0;
++			while (n < avail && base[off + n] != '\0') {
++				if (n >= sizeof(cur_path) - 1) {
++					cur_path_err = ENAMETOOLONG;
++					break;
++				}
++				cur_path[n] = (char)base[off + n];
++				n++;
++			}
++			if (cur_path_err == 0) {
++				if (n == 0) {
++					cur_path_err = ENOENT;
++				} else {
++					cur_path[n] = '\0';
++				}
++			}
++		}
++
++		if (cur_path_err != 0) {
++			if (cur_path_err == ENAMETOOLONG)
++				return -ENAMETOOLONG;
++			results[i] = cur_path_err;
++			continue;
++		}
++
++		int uflags = descs[i].ad_flags;
++		int amode = DARLING_F_OK;
++		if (!(uflags & DARLING_ACCESS_EXTENDED_MASK)) {
++			amode = uflags & (DARLING_R_OK | DARLING_W_OK | DARLING_X_OK);
++		} else {
++			if (uflags & DARLING_READ_OK)
++				amode |= DARLING_R_OK;
++			if (uflags & (DARLING_WRITE_OK | DARLING_APPEND_OK | DARLING_RMFILE_OK |
++			              DARLING_WATTR_OK | DARLING_WEXT_OK | DARLING_WPERM_OK | DARLING_CHOWN_OK))
++				amode |= DARLING_W_OK;
++			if (uflags & DARLING_EXECUTE_OK)
++				amode |= DARLING_X_OK;
++		}
++
++		long rc = sys_faccessat(wd, cur_path, amode, 0);
++		if (rc == 0 && (uflags & DARLING_DELETE_OK))
++			rc = access_check_parent_delete(wd, cur_path);
++
++		if (rc == 0) {
++			results[i] = 0;
++		} else {
++			int err = (int)(-rc);
++			if (err == ENOENT || err == EACCES || err == EPERM || err == ENOTDIR) {
++				results[i] = err;
++			} else {
++				return rc;
++			}
++		}
++	}
++
++	return 0;
++}
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+@@ -412,6 +412,7 @@
+ 	[274] = sys_sysctlbyname,
+ 	[282] = sys_chmod_extended,
+ 	[283] = sys_fchmod_extended,
++	[284] = sys_access_extended,
+ 	[285] = sys_settid,
+ 	[286] = sys_gettid,
+ 	[294] = sys_shared_region_check_np,

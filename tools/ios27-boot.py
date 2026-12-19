@@ -237,7 +237,8 @@ for pid in $(ps -u "$(id -u)" -o PID); do
         {base}/*|{alias}/*)
             cwd=$(readlink "$item/cwd" 2>/dev/null)
             if test "$cwd" != "{prefix}" && test "$cwd" != "{alias}/{name}"; then
-                tr '\000' '\n' < "$item/environ" 2>/dev/null | grep -qxF 'IOS27_INIT_REPORT=/Volumes/SystemRoot{base}/tmp/{name}-result.json' || continue
+                tr '\000' '\n' < "$item/environ" 2>/dev/null | grep -qF "{name}" || \
+                ls -l "$item/fd" 2>/dev/null | grep -qF "{name}" || continue
             fi;;
         /system/bin/toybox|/system/bin/tail)
             test "$(tr '\000' ' ' < "$item/cmdline" 2>/dev/null)" = "tail -n +1 -F $logfile " || continue;;

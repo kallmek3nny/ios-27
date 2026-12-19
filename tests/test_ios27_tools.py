@@ -238,6 +238,44 @@ class TestCtlModule(unittest.TestCase):
         self.assertEqual(pl['CFBundleExecutable'], 'iOS27Hello')
         self.assertEqual(pl['DTPlatformName'], 'iphonesimulator')
         self.assertTrue(pl['LSRequiresIPhoneOS'])
+        self.assertIn('UIApplicationSceneManifest', pl)
+        icon = builder.build_app_icon_png(60)
+        self.assertTrue(icon.startswith(b'\x89PNG\r\n\x1a\n'))
+
+    def test_ctl_sfbr_ring_and_png_orientation(self):
+        import struct
+        ctl = load_module('ios27_ctl_ring_testmod', 'ios27-ctl.py')
+        # Build a valid 272-byte SFBR v2 header for slot 2 (4x2 image, stride=16)
+        hdr = bytearray(272)
+        hdr[0:4] = b'SFBR'
+        struct.pack_into('<III', hdr, 4, 2, 4, 4096)
+        struct.pack_into('<QI', hdr, 32, 77, 2)
+        struct.pack_into('<QQIIII', hdr, 64 + 2 * 32, 77, 123456, 4, 2, 16, 500)
+        struct.pack_into('<Q', hdr, 264, 9999)
+        parsed = ctl.parse_sfbr_header(bytes(hdr))
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed['seq'], 77)
+        self.assertEqual(parsed['latest'], 2)
+        self.assertEqual((parsed['width'], parsed['height'], parsed['stride']), (4, 2, 16))
+        self.assertIsNone(ctl.parse_sfbr_header(b'NOPE' + bytes(268)))
+
+        # Test portrait + landscapeRight + landscapeLeft PNG encoding dimensions
+        bgra = bytes([10, 20, 30, 255] * 8)
+        png_p = ctl.encode_bgra_png(bgra, 4, 2, 16, orientation='portrait')
+        self.assertEqual(struct.unpack('>II', png_p[16:24]), (4, 2))
+        png_r = ctl.encode_bgra_png(bgra, 4, 2, 16, orientation='landscapeRight')
+        self.assertEqual(struct.unpack('>II', png_r[16:24]), (2, 4))
+        png_l = ctl.encode_bgra_png(bgra, 4, 2, 16, orientation='landscapeLeft')
+        self.assertEqual(struct.unpack('>II', png_l[16:24]), (2, 4))
+        png_u = ctl.encode_bgra_png(bgra, 4, 2, 16, orientation='portraitUpsideDown')
+        self.assertEqual(struct.unpack('>II', png_u[16:24]), (4, 2))
+
+    def test_boot_session_cleanup_matches_orphan_environ_and_fd(self):
+        boot_src = (ROOT / 'tools' / 'ios27-boot.py').read_text(encoding='utf-8')
+        self.assertIn('grep -qF "{name}"', boot_src)
+        self.assertIn('ls -l "$item/fd"', boot_src)
+        self.assertTrue((ROOT / 'integration/darling/patches/2026-12-18-ios27-kernel-access-extended.patch').is_file())
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-access-extended.c').is_file())
 
 
 if __name__ == '__main__':

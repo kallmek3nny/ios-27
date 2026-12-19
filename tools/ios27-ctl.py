@@ -192,29 +192,157 @@ def build_push_payload(title: str | None, body: str | None, *,
     return {'aps': aps}
 
 
-def capture_png(serial: str, out_path: Path) -> tuple[int, int]:
-    raw = runas_out(serial, 'cat', f'{DATA_REL}/framebuffer.bgra', timeout=20)
-    if len(raw) < 16:
-        raise RuntimeError('framebuffer.bgra too small or missing')
-    w, h, stride, seq = struct.unpack_from('<IIII', raw, 0)
-    if w == 0 or h == 0 or len(raw) < 16 + stride * h:
-        raise RuntimeError(f'invalid framebuffer header {w}x{h} stride={stride} seq={seq}')
-    mv = memoryview(raw)[16:]
-    rows = []
-    for y in range(h):
-        row = mv[y * stride : y * stride + w * 4]
-        rgb = bytearray(w * 3)
-        rgb[0::3] = row[2::4]
-        rgb[1::3] = row[1::4]
-        rgb[2::3] = row[0::4]
-        rows.append(b'\x00' + bytes(rgb))
+def parse_sfbr_header(hdr: bytes) -> dict | None:
+    """Parse the first 272 bytes of SimFramebuffer's SFBR v1/v2 ring header."""
+    if len(hdr) < 272 or hdr[:4] != b'SFBR':
+        return None
+    version, nslots, slot_bytes = struct.unpack_from('<III', hdr, 4)
+    if version not in (1, 2) or nslots != 4 or slot_bytes <= 0 or (slot_bytes & 4095) != 0:
+        return None
+    seq, latest = struct.unpack_from('<QI', hdr, 32)
+    if seq == 0 or latest >= nslots:
+        return None
+    slot_seq, _time_ns, w, h, stride, age_us = struct.unpack_from('<QQIIII', hdr, 64 + latest * 32)
+    if slot_seq != seq or w <= 0 or h <= 0 or stride < w * 4 or stride * h > slot_bytes:
+        return None
+    producer, = struct.unpack_from('<Q', hdr, 264)
+    return {
+        'version': version,
+        'slot_bytes': slot_bytes,
+        'seq': seq,
+        'latest': latest,
+        'width': w,
+        'height': h,
+        'stride': stride,
+        'age_us': age_us,
+        'producer': producer,
+    }
+
+
+def encode_bgra_png(buf: bytes | memoryview, w: int, h: int, stride: int, *,
+                    orientation: str = 'portrait') -> bytes:
+    """Encode BGRA rows to RGB PNG, optionally rotating upright for device orientation."""
+    mv = memoryview(buf)
+    if orientation not in ('portrait', 'portraitUpsideDown', 'landscapeLeft', 'landscapeRight', ''):
+        orientation = 'portrait'
+
+    if orientation in ('portrait', ''):
+        rows = []
+        for y in range(h):
+            row = mv[y * stride : y * stride + w * 4]
+            rgb = bytearray(w * 3)
+            rgb[0::3] = row[2::4]
+            rgb[1::3] = row[1::4]
+            rgb[2::3] = row[0::4]
+            rows.append(b'\x00' + bytes(rgb))
+        out_w, out_h = w, h
+    elif orientation == 'portraitUpsideDown':
+        rows = []
+        for y in range(h - 1, -1, -1):
+            row = mv[y * stride : y * stride + w * 4]
+            rgb = bytearray(w * 3)
+            # Reverse x order
+            for x in range(w):
+                src = (w - 1 - x) * 4
+                dst = x * 3
+                rgb[dst] = row[src + 2]
+                rgb[dst + 1] = row[src + 1]
+                rgb[dst + 2] = row[src]
+            rows.append(b'\x00' + bytes(rgb))
+        out_w, out_h = w, h
+    else:
+        # Quarter-turn rotation: landscapeRight = 90° CW, landscapeLeft = 90° CCW
+        # Try fast numpy/PIL path if installed; fall back to pure Python.
+        out_w, out_h = h, w
+        try:
+            import numpy as np  # type: ignore
+            arr = np.frombuffer(mv[:stride * h], dtype=np.uint8).reshape((h, stride))
+            bgra = arr[:, :w * 4].reshape((h, w, 4))
+            rgb_arr = bgra[:, :, [2, 1, 0]]
+            rot = np.rot90(rgb_arr, k=-1 if orientation == 'landscapeRight' else 1)
+            rot = np.ascontiguousarray(rot)
+            rows = [b'\x00' + rot[y].tobytes() for y in range(out_h)]
+        except Exception:
+            rows = []
+            for y in range(out_h):
+                rgb = bytearray(out_w * 3)
+                for x in range(out_w):
+                    if orientation == 'landscapeRight':
+                        sx, sy = y, h - 1 - x
+                    else:
+                        sx, sy = w - 1 - y, x
+                    off = sy * stride + sx * 4
+                    dst = x * 3
+                    rgb[dst] = mv[off + 2]
+                    rgb[dst + 1] = mv[off + 1]
+                    rgb[dst + 2] = mv[off]
+                rows.append(b'\x00' + bytes(rgb))
+
     idat = zlib.compress(b''.join(rows), 3)
 
     def chunk(tag: bytes, data: bytes) -> bytes:
         return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    ihdr = struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)
-    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', idat) + chunk(b'IEND', b'')
+    ihdr = struct.pack('>IIBBBBB', out_w, out_h, 8, 2, 0, 0, 0)
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', idat) + chunk(b'IEND', b'')
+
+
+def read_orientation(serial: str) -> str:
+    r = subprocess.run(
+        ['adb', '-s', serial, 'exec-out', 'run-as', PACKAGE, 'sh', '-c',
+         f'test -f {DATA_REL}/orientation && cat {DATA_REL}/orientation || true'],
+        capture_output=True, timeout=8,
+    )
+    if r.returncode != 0:
+        return 'portrait'
+    val = r.stdout.decode('utf-8', errors='replace').strip()
+    return val if val in ('portrait', 'portraitUpsideDown', 'landscapeLeft', 'landscapeRight') else 'portrait'
+
+
+def capture_png(serial: str, out_path: Path, *, auto_orient: bool = False) -> tuple[int, int]:
+    """Capture the latest live iOS 27 frame from framebuffer.ring (0ms lag) or framebuffer.bgra."""
+    orient = read_orientation(serial) if auto_orient else 'portrait'
+
+    # 1. Fast path: read the exact latest completed slot from SFBR v1/v2 framebuffer.ring
+    ring_rel = f'{DATA_REL}/framebuffer.ring'
+    for _ in range(2):
+        hdr_res = subprocess.run(
+            ['adb', '-s', serial, 'exec-out', 'run-as', PACKAGE, 'head', '-c', '272', ring_rel],
+            capture_output=True, timeout=10,
+        )
+        info = parse_sfbr_header(hdr_res.stdout) if hdr_res.returncode == 0 else None
+        if not info:
+            break
+        skip_4k = 1 + info['latest'] * (info['slot_bytes'] // 4096)
+        need_bytes = info['stride'] * info['height']
+        count_4k = (need_bytes + 4095) // 4096
+        px_res = subprocess.run(
+            ['adb', '-s', serial, 'exec-out', 'run-as', PACKAGE, 'dd',
+             f'if={ring_rel}', 'bs=4096', f'skip={skip_4k}', f'count={count_4k}', 'status=none'],
+            capture_output=True, timeout=20,
+        )
+        if px_res.returncode != 0 or len(px_res.stdout) < need_bytes:
+            break
+        hdr_after = subprocess.run(
+            ['adb', '-s', serial, 'exec-out', 'run-as', PACKAGE, 'head', '-c', '272', ring_rel],
+            capture_output=True, timeout=10,
+        )
+        info2 = parse_sfbr_header(hdr_after.stdout) if hdr_after.returncode == 0 else None
+        if info2 and info2['latest'] == info['latest'] and info2['seq'] == info['seq'] and info2['producer'] == info['producer']:
+            png = encode_bgra_png(px_res.stdout[:need_bytes], info['width'], info['height'], info['stride'],
+                                  orientation=orient)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(png)
+            return len(png), int(info['seq'])
+
+    # 2. Fallback: atomic framebuffer.bgra snapshot
+    raw = runas_out(serial, 'cat', f'{DATA_REL}/framebuffer.bgra', timeout=20)
+    if len(raw) < 16:
+        raise RuntimeError('framebuffer.ring and framebuffer.bgra missing or too small')
+    w, h, stride, seq = struct.unpack_from('<IIII', raw, 0)
+    if w == 0 or h == 0 or len(raw) < 16 + stride * h:
+        raise RuntimeError(f'invalid framebuffer header {w}x{h} stride={stride} seq={seq}')
+    png = encode_bgra_png(memoryview(raw)[16:], w, h, stride, orientation=orient)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(png)
     return len(png), seq
@@ -344,8 +472,9 @@ def main(argv: list[str] | None = None) -> None:
     p_sp.add_argument('programs', nargs='?', help='comma-separated process names (append + for debug)')
     p_sp.add_argument('--clear', action='store_true')
 
-    p_shot = sub.add_parser('screenshot', help='capture current iOS framebuffer to PNG')
+    p_shot = sub.add_parser('screenshot', help='capture current iOS framebuffer to PNG (instant SFBR ring)')
     p_shot.add_argument('output', type=Path)
+    p_shot.add_argument('--orient', action='store_true', help='auto-rotate PNG upright using <data>/orientation')
 
     p_btn = sub.add_parser('button', help='press a hardware button or trigger a system action')
     p_btn.add_argument('name', choices=(
@@ -355,8 +484,8 @@ def main(argv: list[str] | None = None) -> None:
     p_rot = sub.add_parser('rotate', help='rotate device orientation left or right')
     p_rot.add_argument('direction', choices=('left', 'right'))
 
-    p_ori = sub.add_parser('orientation', help='set explicit iOS device orientation')
-    p_ori.add_argument('value', choices=(
+    p_ori = sub.add_parser('orientation', help='get or set iOS device orientation')
+    p_ori.add_argument('value', nargs='?', default=None, choices=(
         'portrait', 'portraitUpsideDown', 'landscapeLeft', 'landscapeRight',
     ))
 
@@ -494,7 +623,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             print(f'Set ios27-stderr-progs={args.programs.strip()}')
     elif args.cmd == 'screenshot':
-        sz, seq = capture_png(serial, args.output)
+        sz, seq = capture_png(serial, args.output, auto_orient=args.orient)
         print(f'Saved {args.output} ({sz} B, seq={seq})')
     elif args.cmd == 'button':
         if args.name in ('appswitcher', 'shake'):
@@ -509,8 +638,11 @@ def main(argv: list[str] | None = None) -> None:
         send_hid(serial, [f'rotate {args.direction}'])
         print(f'Rotated: {args.direction}')
     elif args.cmd == 'orientation':
-        send_hid(serial, [f'orientation {args.value}'])
-        print(f'Orientation: {args.value}')
+        if not args.value:
+            print(read_orientation(serial))
+        else:
+            send_hid(serial, [f'orientation {args.value}'])
+            print(f'Orientation: {args.value}')
     elif args.cmd == 'biometric':
         send_hid(serial, [f'biometric {args.action}'])
         print(f'Biometric: {args.action}')

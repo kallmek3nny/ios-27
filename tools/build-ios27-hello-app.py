@@ -8,12 +8,15 @@ from contextlib import ExitStack
 from hashlib import sha256
 import importlib.util
 import json
+import math
 from pathlib import Path
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,6 +29,42 @@ def load_tool(name: str, filename: str):
     return mod
 
 
+def build_app_icon_png(size: int = 180) -> bytes:
+    """Generate an original 180x180 PNG Home Screen icon (deep slate-blue gradient + cyan ring)."""
+    rows = []
+    cx = cy = (size - 1) / 2.0
+    r_outer = size * 0.34
+    r_inner = size * 0.22
+    for y in range(size):
+        fy = y / max(1, size - 1)
+        row = bytearray(1 + size * 3)
+        for x in range(size):
+            fx = x / max(1, size - 1)
+            # Sleek dark navy-to-indigo diagonal gradient
+            r = int(14 + 18 * fx + 14 * fy)
+            g = int(28 + 44 * fx + 26 * fy)
+            b = int(68 + 82 * (1.0 - fy) + 46 * fx)
+            dx, dy = x - cx, y - cy
+            dist = math.hypot(dx, dy)
+            if r_inner <= dist <= r_outer:
+                # Glowing iOS 27 teal-blue emblem ring
+                r, g, b = 104, 224, 212
+            elif dist < r_inner * 0.52:
+                r, g, b = 255, 255, 255
+            o = 1 + x * 3
+            row[o] = min(255, r)
+            row[o + 1] = min(255, g)
+            row[o + 2] = min(255, b)
+        rows.append(bytes(row))
+    idat = zlib.compress(b''.join(rows), 6)
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0)
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', idat) + chunk(b'IEND', b'')
+
+
 def build_info_plist() -> dict:
     return {
         'CFBundleDevelopmentRegion': 'en',
@@ -36,14 +75,30 @@ def build_info_plist() -> dict:
         'CFBundleName': 'iOS27 Hello',
         'CFBundlePackageType': 'APPL',
         'CFBundleShortVersionString': '1.0',
-        'CFBundleVersion': '1',
+        'CFBundleVersion': '5',
         'CFBundleSupportedPlatforms': ['iPhoneSimulator'],
         'DTPlatformName': 'iphonesimulator',
         'LSRequiresIPhoneOS': True,
-        'MinimumOSVersion': '17.0',
+        'MinimumOSVersion': '26.0',
         'UIDeviceFamily': [1, 2],
         'UILaunchScreen': {},
         'UIRequiredDeviceCapabilities': ['arm64'],
+        'CFBundleIcons': {
+            'CFBundlePrimaryIcon': {
+                'CFBundleIconFiles': ['AppIcon60x60'],
+            },
+        },
+        'UIApplicationSceneManifest': {
+            'UIApplicationSupportsMultipleScenes': False,
+            'UISceneConfigurations': {
+                'UIWindowSceneSessionRoleApplication': [
+                    {
+                        'UISceneConfigurationName': 'Default',
+                        'UISceneDelegateClassName': 'IOS27HelloSceneDelegate',
+                    },
+                ],
+            },
+        },
         'UISupportedInterfaceOrientations': [
             'UIInterfaceOrientationPortrait',
             'UIInterfaceOrientationLandscapeLeft',
@@ -109,7 +164,7 @@ def main() -> None:
         binary = work / 'iOS27Hello'
         subprocess.run([
             'ld.lld', '-flavor', 'darwin', '-execute',
-            '-arch', 'arm64', '-platform_version', 'ios-simulator', '17.0', '27.0',
+            '-arch', 'arm64', '-platform_version', 'ios-simulator', '26.0', '27.0',
             '-o', str(binary), str(obj), *stubs,
         ], check=True)
         subprocess.run([str(build / 'host-tools-build/buildtools/adhoc-sign'), str(binary)], check=True)
@@ -126,6 +181,7 @@ def main() -> None:
         exe_dst.write_bytes(data)
         exe_dst.chmod(0o755)
         (out_bundle / 'Info.plist').write_bytes(plistlib.dumps(build_info_plist(), fmt=plistlib.FMT_XML))
+        (out_bundle / 'AppIcon60x60@3x.png').write_bytes(build_app_icon_png(180))
 
     print(json.dumps({
         'bundle': str(out_bundle),
