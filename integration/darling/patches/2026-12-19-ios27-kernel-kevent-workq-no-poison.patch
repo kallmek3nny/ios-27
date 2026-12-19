@@ -1,0 +1,78 @@
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_workq.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/kqueue/kevent_workq.c
+@@ -109,6 +109,11 @@
+ 		else if (result != 1 || !(output.flags & EV_ERROR)) error = EIO;
+ 		else error = output.data;
+ 	}
++	if (error == EINPROGRESS && existing && (change->flags & EV_DELETE)) {
++		notes[index].awaiting_ack = true;
++	} else if (error == ENOENT && existing && !(change->flags & EV_ADD)) {
++		notes[index].used = false;
++	}
+ 	if (!error && index >= 0) {
+ 		if ((change->flags & EV_DELETE) || (existing && notes[index].awaiting_ack && (change->flags & EV_ENABLE)))
+ 			notes[index].used = false;
+@@ -154,21 +159,35 @@
+ 	return live;
+ }
+ 
++static void deliver(const struct kevent_qos_s* event);
++
+ static void returned(struct wq_kevent_data* delivery)
+ {
+ 	struct workq_slot* slot = (struct workq_slot*)((char*)delivery - offsetof(struct workq_slot, delivery));
++	struct kevent_qos_s proc_errors[WORKQ_RETURNED];
++	int nproc_errors = 0;
+ 	for (int i = 0; i < delivery->nevents; i++) {
+ 		struct kevent_qos_s receipt;
+ 		long error = apply_change(&delivery->events[i], &receipt);
+-		if (error) {
+-			__simple_printf("kevent workqueue returned change failed: %ld\n", error);
+-			__atomic_store_n(&failed, (int)error, __ATOMIC_RELEASE);
++		if (!error || error == -EINPROGRESS)
++			continue;
++		if (error == -ESRCH && receipt.filter == EVFILT_PROC && nproc_errors < WORKQ_RETURNED) {
++			proc_errors[nproc_errors++] = receipt;
++			continue;
++		}
++		// Per-change errors (e.g. ENOENT after concurrent close(fd) or EV_DELETE)
++		// must not poison the process-wide workqueue kqueue.
++		if (error != -ENOENT) {
++			__simple_printf("kevent workqueue returned change failed: %ld (filter=%d flags=0x%x)\n",
++				error, (int)delivery->events[i].filter, (unsigned)delivery->events[i].flags);
+ 		}
+ 	}
+ 	libsimple_lock_lock(&slot_lock);
+ 	slot->used = false;
+ 	libsimple_lock_unlock(&slot_lock);
+ 	sem_up(&free_slots);
++	for (int i = 0; i < nproc_errors; i++)
++		deliver(&proc_errors[i]);
+ }
+ 
+ static void deliver(const struct kevent_qos_s* event)
+@@ -221,19 +240,20 @@
+ 				// libkqueue disables a dispatch2 one-shot and defers deletion.
+ 				// Keep its identity for DELETE probes until the worker acks it.
+ 				// Removing it now reports ENOENT and lets dispatch free udata.
+-				if ((notes[index].flags & (EV_ONESHOT | EV_DISPATCH2)) == (EV_ONESHOT | EV_DISPATCH2))
++				bool oneshot = ((notes[index].flags | event.flags) & EV_ONESHOT) != 0;
++				if (oneshot && (notes[index].flags & EV_DISPATCH2) == EV_DISPATCH2)
+ 					notes[index].awaiting_ack = true;
+ 				note = notes[index];
+ 				event.qos = note.qos;
+ 				event.ident = note.ident;
+-				if (!note.workloop && !note.awaiting_ack && (note.flags & EV_ONESHOT)) notes[index].used = false;
++				if (!note.workloop && !note.awaiting_ack && oneshot) notes[index].used = false;
+ 			}
+ 			libsimple_lock_unlock(&note_lock);
+ 			if (index >= 0) {
+ 				if (note.workloop) {
+ 					long error = darling_workloop_post(note.workloop, &event, note.serial);
+-					if (error) __atomic_store_n(&failed, (int)error, __ATOMIC_RELEASE);
+-					if (!note.awaiting_ack && (note.flags & EV_ONESHOT)) {
++					if (error && error != -ENOENT) __atomic_store_n(&failed, (int)error, __ATOMIC_RELEASE);
++					if (!note.awaiting_ack && ((note.flags | event.flags) & EV_ONESHOT)) {
+ 						libsimple_lock_lock(&note_lock);
+ 						if (notes[index].serial == note.serial) notes[index].used = false;
+ 						libsimple_lock_unlock(&note_lock);

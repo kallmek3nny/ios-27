@@ -283,6 +283,10 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('knote_udata_specific', kqueue_patch)
         self.assertIn('wait_rv', kqueue_patch)
         self.assertTrue((ROOT / 'integration/darling/tests/guest-kqueue-proc-udata.c').is_file())
+        workq_patch = (ROOT / 'integration/darling/patches/2026-12-19-ios27-kernel-kevent-workq-no-poison.patch').read_text(encoding='utf-8')
+        self.assertIn('proc_errors', workq_patch)
+        self.assertIn('EINPROGRESS', workq_patch)
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-kevent-workq-enoent.c').is_file())
 
     def test_headless_full_enables_simaudio_hal_shim(self):
         ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')
