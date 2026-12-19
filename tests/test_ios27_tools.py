@@ -271,6 +271,14 @@ class TestCtlModule(unittest.TestCase):
         self.assertEqual(struct.unpack('>II', png_l[16:24]), (2, 4))
         png_u = ctl.encode_bgra_png(bgra, 4, 2, 16, orientation='portraitUpsideDown')
         self.assertEqual(struct.unpack('>II', png_u[16:24]), (4, 2))
+        self.assertEqual(ctl.unrotate_point(0.25, 0.75, 'portrait'), (0.25, 0.75))
+        self.assertEqual(ctl.unrotate_point(0.25, 0.75, 'portraitUpsideDown'), (0.75, 0.25))
+        rx, ry = ctl.unrotate_point(0.97, 0.50, 'landscapeRight')
+        self.assertAlmostEqual(rx, 0.50, places=6)
+        self.assertAlmostEqual(ry, 0.03, places=6)
+        lx, ly = ctl.unrotate_point(0.03, 0.50, 'landscapeLeft')
+        self.assertAlmostEqual(lx, 0.50, places=6)
+        self.assertAlmostEqual(ly, 0.03, places=6)
 
     def test_boot_session_cleanup_matches_orphan_environ_and_fd(self):
         boot_src = (ROOT / 'tools' / 'ios27-boot.py').read_text(encoding='utf-8')

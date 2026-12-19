@@ -287,6 +287,19 @@ def encode_bgra_png(buf: bytes | memoryview, w: int, h: int, stride: int, *,
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', idat) + chunk(b'IEND', b'')
 
 
+def unrotate_point(x: float, y: float, orientation: str) -> tuple[float, float]:
+    """Map normalized upright display coordinates (0..1) back to raw portrait panel coordinates."""
+    if orientation == 'portraitUpsideDown':
+        return (1.0 - x, 1.0 - y)
+    if orientation == 'landscapeRight':
+        # Inverse of np.rot90(..., k=-1) (90 deg CW): raw (px, py) -> disp (1 - py, px)
+        return (y, 1.0 - x)
+    if orientation == 'landscapeLeft':
+        # Inverse of np.rot90(..., k=+1) (90 deg CCW): raw (px, py) -> disp (py, 1 - px)
+        return (1.0 - y, x)
+    return (x, y)
+
+
 def read_orientation(serial: str) -> str:
     r = subprocess.run(
         ['adb', '-s', serial, 'exec-out', 'run-as', PACKAGE, 'sh', '-c',
@@ -495,6 +508,7 @@ def main(argv: list[str] | None = None) -> None:
     p_tap = sub.add_parser('tap', help='tap normalized coordinates (0.0..1.0)')
     p_tap.add_argument('x', type=float)
     p_tap.add_argument('y', type=float)
+    p_tap.add_argument('--orient', action='store_true', help='interpret (x, y) in upright oriented coordinates')
 
     p_swipe = sub.add_parser('swipe', help='smooth drag gesture between normalized coordinates')
     p_swipe.add_argument('x1', type=float)
@@ -504,6 +518,7 @@ def main(argv: list[str] | None = None) -> None:
     p_swipe.add_argument('--steps', type=int, default=10)
     p_swipe.add_argument('--duration', type=int, default=240, help='total drag duration in ms')
     p_swipe.add_argument('--edge', choices=('none', 'top', 'bottom', 'left', 'right'), default='none')
+    p_swipe.add_argument('--orient', action='store_true', help='interpret coordinates in upright oriented space')
 
     p_gest = sub.add_parser('gesture', help='perform a named iOS 27 gesture')
     p_gest.add_argument('name', choices=tuple(NAMED_GESTURES.keys()))
@@ -647,14 +662,21 @@ def main(argv: list[str] | None = None) -> None:
         send_hid(serial, [f'biometric {args.action}'])
         print(f'Biometric: {args.action}')
     elif args.cmd == 'tap':
-        send_hid(serial, [f'touch down {args.x:.6f} {args.y:.6f} none'])
+        tx, ty = unrotate_point(args.x, args.y, read_orientation(serial)) if args.orient else (args.x, args.y)
+        send_hid(serial, [f'touch down {tx:.6f} {ty:.6f} none'])
         time.sleep(0.08)
-        send_hid(serial, [f'touch up {args.x:.6f} {args.y:.6f} none'])
-        print(f'Tapped ({args.x:.4f}, {args.y:.4f})')
+        send_hid(serial, [f'touch up {tx:.6f} {ty:.6f} none'])
+        print(f'Tapped ({tx:.4f}, {ty:.4f})')
     elif args.cmd == 'swipe':
-        send_swipe(serial, args.x1, args.y1, args.x2, args.y2,
+        if args.orient:
+            orient = read_orientation(serial)
+            x1, y1 = unrotate_point(args.x1, args.y1, orient)
+            x2, y2 = unrotate_point(args.x2, args.y2, orient)
+        else:
+            x1, y1, x2, y2 = args.x1, args.y1, args.x2, args.y2
+        send_swipe(serial, x1, y1, x2, y2,
                    steps=args.steps, duration_ms=args.duration, edge=args.edge)
-        print(f'Swiped ({args.x1:.3f},{args.y1:.3f}) -> ({args.x2:.3f},{args.y2:.3f}) edge={args.edge}')
+        print(f'Swiped ({x1:.3f},{y1:.3f}) -> ({x2:.3f},{y2:.3f}) edge={args.edge}')
     elif args.cmd == 'gesture':
         x1, y1, x2, y2, edge, steps = NAMED_GESTURES[args.name]
         send_swipe(serial, x1, y1, x2, y2, steps=steps, edge=edge)
