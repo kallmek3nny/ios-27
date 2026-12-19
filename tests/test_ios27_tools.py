@@ -278,6 +278,11 @@ class TestCtlModule(unittest.TestCase):
         self.assertTrue((ROOT / 'integration/darling/tests/guest-access-extended.c').is_file())
         self.assertTrue((ROOT / 'integration/darling/patches/2026-12-19-ios27-dserver-preserve-task-name-port-exec.patch').is_file())
         self.assertTrue((ROOT / 'integration/darling/tests/guest-task-name-exec.c').is_file())
+        kqueue_patch = (ROOT / 'integration/darling/patches/2026-12-19-ios27-libkqueue-proc-udata-specific.patch').read_text(encoding='utf-8')
+        self.assertIn('EVFILT_PROC', kqueue_patch)
+        self.assertIn('knote_udata_specific', kqueue_patch)
+        self.assertIn('wait_rv', kqueue_patch)
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-kqueue-proc-udata.c').is_file())
 
     def test_headless_full_enables_simaudio_hal_shim(self):
         ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')

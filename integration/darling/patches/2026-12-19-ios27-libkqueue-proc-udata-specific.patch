@@ -1,0 +1,123 @@
+--- a/src/common/knote.c
++++ b/src/common/knote.c
+@@ -32,13 +32,14 @@
+ 
+ /*
+  * EV_UDATA_SPECIFIC asks for a separate registration per udata value.
+- * This is supported for EVFILT_READ and EVFILT_WRITE, where every knote
+- * already owns its own duplicate of the descriptor in epoll.
++ * This is supported for EVFILT_READ, EVFILT_WRITE, and EVFILT_PROC, where
++ * every knote already owns its own duplicate/channel descriptor in epoll.
+  */
+ static int
+ knote_udata_specific(const struct knote *kn)
+ {
+-    return ((kn->kev.filter == EVFILT_READ || kn->kev.filter == EVFILT_WRITE)
++    return ((kn->kev.filter == EVFILT_READ || kn->kev.filter == EVFILT_WRITE
++             || kn->kev.filter == EVFILT_PROC)
+             && (kn->kev.flags & EV_UDATA_SPECIFIC));
+ }
+ 
+--- a/src/common/kevent.c
++++ b/src/common/kevent.c
+@@ -24,6 +24,7 @@
+ #include <stdlib.h>
+ #include <stdio.h>
+ #include <sys/types.h>
++#include <mach/mach_time.h>
+ #include <string.h>
+ 
+ #include "private.h"
+@@ -147,9 +148,11 @@
+             // but at the moment it just confuses clients
+             kn->kev.flags &= ~EV_VANISHED;
+ 
++            errno = 0;
+             if (filt->kn_create(filt, kn) < 0) {
++                int saved_errno = errno;
+                 knote_release(kn);
+-                errno = EBADF;
++                errno = (filt->kf_id == EVFILT_PROC && saved_errno != 0) ? saved_errno : EBADF;
+                 return (-1);
+             } 
+             knote_insert(filt, kn);
+@@ -431,6 +434,16 @@
+         nevents = MAX_KEVENT;
+     if ((flags & KEVENT_FLAG_ERROR_EVENTS) == 0 && nevents > 0) {
+         const struct timespec* ts = (flags & KEVENT_FLAG_IMMEDIATE) ? (&timeout_zero) : timeout;
++        struct timespec rem;
++        uint64_t deadline_ns = 0;
++        mach_timebase_info_data_t tb = { 0, 0 };
++        int has_finite_timeout = (ts != NULL && (ts->tv_sec > 0 || ts->tv_nsec > 0));
++        if (has_finite_timeout) {
++            mach_timebase_info(&tb);
++            uint64_t now_ns = (tb.denom ? (uint64_t)(((__uint128_t)mach_absolute_time() * tb.numer) / tb.denom) : mach_absolute_time());
++            uint64_t dur_ns = (uint64_t)ts->tv_sec * 1000000000ULL + (uint64_t)ts->tv_nsec;
++            deadline_ns = now_ns + dur_ns;
++        }
+ again:
+         /*
+          * The events returned by kevent_wait() point at knotes. Another
+@@ -441,7 +454,8 @@
+         kq->kq_waiters++;
+         kqueue_unlock(kq);
+ 
+-        rv = kqops.kevent_wait(kq, nevents, ts);
++        int wait_rv = kqops.kevent_wait(kq, nevents, ts);
++        rv = wait_rv;
+         dbg_printf("kqops.kevent_wait returned %d", rv);
+ 
+         kqueue_lock(kq);
+@@ -455,10 +469,19 @@
+         kqueue_unlock(kq);
+ 
+         if (rv == 0) {
+-            /* Timeout reached */
+-            /* Avoid returning 0 when waiting indefinitely in case of spurious wakeups */
++            /* Avoid returning 0 prematurely on spurious wakeups (EVFILT_DROP) */
+             if (ts == NULL)
+                 goto again;
++            if (wait_rv > 0 && has_finite_timeout) {
++                uint64_t now_ns = (tb.denom ? (uint64_t)(((__uint128_t)mach_absolute_time() * tb.numer) / tb.denom) : mach_absolute_time());
++                if (now_ns < deadline_ns) {
++                    uint64_t left_ns = deadline_ns - now_ns;
++                    rem.tv_sec = (time_t)(left_ns / 1000000000ULL);
++                    rem.tv_nsec = (long)(left_ns % 1000000000ULL);
++                    ts = &rem;
++                    goto again;
++                }
++            }
+         } else {
+             dbg_printf("(%u) kevent_wait failed", myid);
+             goto out;
+--- a/src/linux/proc.c
++++ b/src/linux/proc.c
+@@ -159,9 +159,10 @@
+ 
+ 			change.ident = new_pid;
+ 			change.filter = EVFILT_PROC;
+-			change.flags = EV_ADD | EV_ENABLE;
++			change.flags = EV_ADD | EV_ENABLE | (src->kev.flags & EV_UDATA_SPECIFIC);
+ 			change.fflags = src->kev.fflags | NOTE_PASSINGFD;
+ 			change.data = 0;
++			change.udata = src->kev.udata;
+ 			change.ext[0] = fd;
+ 			
+ 			if (kevent_copyin_one(kq, &change) == -1)
+@@ -215,6 +216,7 @@
+ 		int ret = _dserver_rpc_kqchan_proc_open_4libkqueue(kn->kev.ident, kn->kev.fflags, &kn->kdata.kn_dupfd);
+ 		if (ret < 0) {
+ 			dbg_printf("evproc_create() failed: %d (%s)\n", ret, strerror(-ret));
++			errno = -ret;
+ 			return -1;
+ 		}
+ 
+@@ -266,6 +268,8 @@
+ 		return -1;
+ 	}
+ 
++	kn->kev.fflags = kev->fflags;
++
+     return 0;
+ }
+ 
