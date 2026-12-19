@@ -1,0 +1,68 @@
+--- a/duct-tape/src/memory.c
++++ b/duct-tape/src/memory.c
+@@ -620,6 +620,11 @@
+ 		if (dtape_hooks->task_free_pages(map->dtape_task->context, start, dtape_byte_count_to_page_count_round_down(end - start)) < 0) {
+ 			return KERN_FAILURE;
+ 		}
++		if (end > start) {
++			dtape_mutex_lock(&map->shared_entry_lock);
++			dtape_map_remove_shared_range_locked(map, start, end - start);
++			dtape_mutex_unlock(&map->shared_entry_lock);
++		}
+ 		return KERN_SUCCESS;
+ 	}
+ };
+@@ -739,7 +744,7 @@
+ 	ipc_port_t user_handle = IP_NULL;
+ 	vm_prot_t protections = permission & VM_PROT_ALL;
+ 	bool mask_protections = (permission & VM_PROT_IS_MASK) != 0;
+-	bool use_data_addr = (permission & MAP_MEM_USE_DATA_ADDR) != 0;
++	bool use_data_addr = (permission & (MAP_MEM_USE_DATA_ADDR | MAP_MEM_4K_DATA_ADDR)) != 0;
+ 	uint64_t entry_offset = 0;
+ 	uint64_t offset_in_page = 0;
+ 	uint64_t map_start;
+@@ -751,8 +756,9 @@
+ 		return KERN_INVALID_VALUE;
+ 	}
+ 
+-	if (permission & MAP_MEM_4K_DATA_ADDR) {
++	if ((permission & MAP_MEM_4K_DATA_ADDR) && (page_mask + 1) != 4096) {
+ 		// 4K-compatible data addresses are only meaningful on 16K-page systems
++		// (on 4K hosts it matches MAP_MEM_USE_DATA_ADDR, mirroring mach_vm_map_external)
+ 		return KERN_NOT_SUPPORTED;
+ 	}
+ 
+@@ -907,8 +913,15 @@
+ 					}
+ 				}
+ 			}
+-			if (!descriptor && !region_info.anon_shared) {
+-				// Fallback to tracked shared entries when inode wasn't matched.
++			if (!descriptor && !region_info.shared) {
++				// Live VMA is private (e.g. VA reused after direct munmap + mmap/malloc):
++				// purge any stale tracked shared entries at this VA and never return them
++				// in place of the live private memory.
++				dtape_mutex_lock(&target_map->shared_entry_lock);
++				dtape_map_remove_shared_range_locked(target_map, map_start, map_size);
++				dtape_mutex_unlock(&target_map->shared_entry_lock);
++			} else if (!descriptor && region_info.shared && !region_info.anon_shared) {
++				// Fallback to tracked shared entries ONLY for live MAP_SHARED VMAs.
+ 				dtape_map_shared_entry_t* existing[8];
+ 				size_t existing_count;
+ 
+@@ -1253,8 +1266,13 @@
+ 		}
+ 	}
+ 
+-	// Track non-copy shared mappings so the memfd descriptor stays resolvable by inode for dtape_memfd_for_region.
+-	if (descriptor && !copy && kr == KERN_SUCCESS && mapped != 0) {
++	// Track non-copy shared mappings so the memfd descriptor stays resolvable by inode for dtape_memfd_for_region,
++	// and purge stale shared entries whenever fresh private/copied memory lands at a reused VA.
++	if (kr == KERN_SUCCESS && mapped != 0 && (!descriptor || copy)) {
++		dtape_mutex_lock(&target_map->shared_entry_lock);
++		dtape_map_remove_shared_range_locked(target_map, mapped, page_count * page_size);
++		dtape_mutex_unlock(&target_map->shared_entry_lock);
++	} else if (descriptor && !copy && kr == KERN_SUCCESS && mapped != 0) {
+ 		dtape_map_shared_entry_t* se = dtape_map_shared_entry_create(mapped, page_count * page_size, page_offset, descriptor);
+ 		if (se) {
+ 			dtape_mutex_lock(&target_map->shared_entry_lock);

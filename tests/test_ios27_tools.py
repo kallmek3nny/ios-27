@@ -287,6 +287,11 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('proc_errors', workq_patch)
         self.assertIn('EINPROGRESS', workq_patch)
         self.assertTrue((ROOT / 'integration/darling/tests/guest-kevent-workq-enoent.c').is_file())
+        mem_patch = (ROOT / 'integration/darling/patches/2026-12-19-ios27-dserver-memory-entry-stale-va-fix.patch').read_text(encoding='utf-8')
+        self.assertIn('dtape_map_remove_shared_range_locked', mem_patch)
+        self.assertIn('MAP_MEM_4K_DATA_ADDR', mem_patch)
+        self.assertIn('region_info.shared', mem_patch)
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-memory-entry-reuse.c').is_file())
 
     def test_headless_full_enables_simaudio_hal_shim(self):
         ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')

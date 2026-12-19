@@ -918,6 +918,8 @@ static int shim_getpwnam_r(const char *name, struct passwd *pwd, char *buffer, s
 }
 DYLD_INTERPOSE(shim_getpwnam_r, getpwnam_r)
 
+static int g_stderr_redirected = 0;
+
 static void ios27_maybe_redirect_stderr(void) {
     const char *base = getenv("SIMULATOR_SHARED_RESOURCES_DIRECTORY");
     if (!base || !*base) base = getenv("HOME");
@@ -963,6 +965,7 @@ static void ios27_maybe_redirect_stderr(void) {
                 dup2(fd, 2);
                 close(fd);
             }
+            g_stderr_redirected = 1;
             if (strcmp(prog, "MobileSafari") == 0 || strstr(prog, "Safari") != NULL) {
                 g_extdiag_enabled = 1;
             }
@@ -1020,7 +1023,8 @@ static void ios27_metal_shim_init(void) {
     ios27_maybe_redirect_stderr();
     ios27_quiet_os_log();
     const char *prog = getprogname();
-    if ((prog && (strcmp(prog, "SpringBoard") == 0 || strcmp(prog, "cfprefsd") == 0 || strcmp(prog, "chronod") == 0)) ||
+    if (g_stderr_redirected ||
+        (prog && (strcmp(prog, "SpringBoard") == 0 || strcmp(prog, "cfprefsd") == 0 || strcmp(prog, "chronod") == 0)) ||
         (getenv("IOS27_SIGUSR2_BT") && getenv("IOS27_SIGUSR2_BT")[0] == '1')) {
         struct sigaction sa;
         memset(&sa, 0, sizeof(sa));
