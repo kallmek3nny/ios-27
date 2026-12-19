@@ -299,6 +299,17 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('vm_page_size - 1', vmp_patch)
         self.assertIn('VM_PROT_COPY', vmp_patch)
         self.assertTrue((ROOT / 'integration/darling/tests/guest-vm-protect-4k.c').is_file())
+        pidpath_patch = (ROOT / 'integration/darling/patches/2026-12-19-ios27-proc-pidpathinfo-return-zero.patch').read_text(encoding='utf-8')
+        self.assertIn('PROC_PIDPATHINFO_SIZE', pidpath_patch)
+        self.assertIn('return 0;', pidpath_patch)
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-proc-pidpath.c').is_file())
+        note_exec_patch = (ROOT / 'integration/darling/patches/2026-12-19-ios27-dserver-note-exec-after-set-executable-path.patch').read_text(encoding='utf-8')
+        self.assertIn('_pendingExecNotify', note_exec_patch)
+        self.assertIn('setExecutablePath', note_exec_patch)
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-exec-pidpath-xpcbundle.m').is_file())
+        shim_src = (ROOT / 'integration/darling/tests/guest-metal-shim.m').read_text(encoding='utf-8')
+        self.assertIn('ios27_rb_is_transient_xpc_props', shim_src)
+        self.assertIn('removePropertiesForIdentifier:', shim_src)
 
     def test_headless_full_enables_simaudio_hal_shim(self):
         ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')

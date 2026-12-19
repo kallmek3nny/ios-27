@@ -544,6 +544,62 @@ static uintptr_t ios27_rb_find_site(const struct mach_header *mh) {
     return 0;
 }
 
+static int g_stderr_redirected;
+static IMP g_rb_bsxpc_props_orig;
+static IMP g_rb_xpc_props_orig;
+static Ivar g_rb_ivar_xpc_props;
+static pthread_mutex_t g_rb_xpc_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static BOOL ios27_rb_is_transient_xpc_props(id props) {
+    if (!props) return YES;
+    id exe = ((id (*)(id, SEL))objc_msgSend)(props, sel_registerName("executablePath"));
+    if (!exe) return YES;
+    const char *s = ((const char *(*)(id, SEL))objc_msgSend)(exe, sel_registerName("UTF8String"));
+    if (!s || s[0] == '\0') return YES;
+    size_t n = strlen(s);
+    static const char suffix[] = "/xpcproxy_sim";
+    size_t sn = sizeof(suffix) - 1;
+    return (n >= sn && strcmp(s + n - sn, suffix) == 0);
+}
+
+static id ios27_rb_bsxpc_props(id self, SEL sel, id ident) {
+    id res = ((id (*)(id, SEL, id))g_rb_bsxpc_props_orig)(self, sel, ident);
+    if (ios27_rb_is_transient_xpc_props(res)) {
+        /* launchd_sim notifies runningboardd as soon as xpcproxy_sim checks in,
+         * which can precede xpcproxy_sim's execve() into the real app/extension.
+         * Never leave a transient xpcproxy_sim (or nil) RBXPCBundleProperties
+         * permanently cached for this PID, or RunningBoard will forever report
+         * extensionPointIdentifier == nil / IsExtension == 0. */
+        ((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("removePropertiesForIdentifier:"), ident);
+        id res2 = ((id (*)(id, SEL, id))g_rb_bsxpc_props_orig)(self, sel, ident);
+        if (ios27_rb_is_transient_xpc_props(res2)) {
+            ((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("removePropertiesForIdentifier:"), ident);
+            if (g_stderr_redirected) {
+                int pid = ident ? ((int (*)(id, SEL))objc_msgSend)(ident, sel_registerName("pid")) : -1;
+                id exe = res2 ? ((id (*)(id, SEL))objc_msgSend)(res2, sel_registerName("executablePath")) : nil;
+                const char *es = exe ? ((const char *(*)(id, SEL))objc_msgSend)(exe, sel_registerName("UTF8String")) : "(nil)";
+                dprintf(2, "ios27-rb: evicted transient BSXPC props pid=%d exe=%s\n", pid, es ?: "(nil)");
+            }
+        }
+        return res2;
+    }
+    return res;
+}
+
+static id ios27_rb_xpc_props(id self, SEL sel) {
+    id res = ((id (*)(id, SEL))g_rb_xpc_props_orig)(self, sel);
+    if (g_rb_ivar_xpc_props && ios27_rb_is_transient_xpc_props(res)) {
+        pthread_mutex_lock(&g_rb_xpc_lock);
+        id prev = object_getIvar(self, g_rb_ivar_xpc_props);
+        if (prev && ios27_rb_is_transient_xpc_props(prev)) {
+            object_setIvar(self, g_rb_ivar_xpc_props, nil);
+            ((void (*)(id, SEL))objc_msgSend)(prev, sel_registerName("release"));
+        }
+        pthread_mutex_unlock(&g_rb_xpc_lock);
+    }
+    return res;
+}
+
 static void ios27_rb_added(const struct mach_header *mh, intptr_t slide) {
     (void)mh; (void)slide;
     if (!g_rb_site) {
@@ -554,6 +610,21 @@ static void ios27_rb_added(const struct mach_header *mh, intptr_t slide) {
                 g_rb_site = ios27_rb_find_site(_dyld_get_image_header(i));
                 break;
             }
+        }
+    }
+    if (!g_rb_bsxpc_props_orig) {
+        Class bsx = objc_getClass("RBBundlePropertiesBSXPCProvider");
+        if (bsx) {
+            Method m = class_getInstanceMethod(bsx, sel_registerName("propertiesForIdentifier:"));
+            if (m) g_rb_bsxpc_props_orig = method_setImplementation(m, (IMP)ios27_rb_bsxpc_props);
+        }
+    }
+    if (!g_rb_xpc_props_orig) {
+        Class bp = objc_getClass("RBBundleProperties");
+        if (bp) {
+            g_rb_ivar_xpc_props = class_getInstanceVariable(bp, "_xpcBundleProperties");
+            Method m = class_getInstanceMethod(bp, sel_registerName("_xpcBundleProperties"));
+            if (m && g_rb_ivar_xpc_props) g_rb_xpc_props_orig = method_setImplementation(m, (IMP)ios27_rb_xpc_props);
         }
     }
     if (!g_rb_site) return;

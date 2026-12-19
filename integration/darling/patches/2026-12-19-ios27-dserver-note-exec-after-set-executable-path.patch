@@ -1,0 +1,53 @@
+--- a/src/external/darlingserver/internal-include/darlingserver/process.hpp
++++ b/src/external/darlingserver/internal-include/darlingserver/process.hpp
+@@ -133,6 +133,7 @@
+ 		dtape_spawn_ports_t* _spawnPorts = nullptr;
+ 		bool _uncheckedForkImage = false;
+ 		bool _pendingReplacement = false;
++		bool _pendingExecNotify = false;
+ 		std::unordered_map<uintptr_t, std::shared_ptr<Kqchan>> _kqchannels;
+ 		std::unordered_map<uintptr_t, std::weak_ptr<Kqchan::Process>> _listeningKqchannels;
+ 		dtape_semaphore_t* _dtapeForkWaitSemaphore;
+--- a/src/external/darlingserver/src/process.cpp
++++ b/src/external/darlingserver/src/process.cpp
+@@ -410,12 +410,17 @@
+ 	}
+ 
+ 	_pendingReplacement = false;
++	if (didExec) {
++		// Defer NOTE_EXEC until mldr reports the new image's executablePath via
++		// setExecutablePath(), so NOTE_EXEC observers (launchd_sim -> runningboardd)
++		// never observe the stale pre-exec path (e.g. xpcproxy_sim) via proc_pidpath().
++		_pendingExecNotify = true;
++	}
+ 
+ 	lock.unlock();
+ 
+ 	if (didExec) {
+-		// notify listeners that we have exec'd (i.e. been replaced)
+-		_notifyListeningKqchannels(NOTE_EXEC, 0);
++		// NOTE_EXEC will be delivered from setExecutablePath() once mldr updates _executablePath.
+ 	} else if (isFork) {
+ 		// only a fork child's check-in: its parent waits in fork() for exactly this one. a check-in
+ 		// from an exec'd image whose exec has not been reported yet must not wake the parent, or the
+@@ -941,8 +946,18 @@
+ };
+ 
+ void DarlingServer::Process::setExecutablePath(std::string path) {
+-	std::unique_lock lock(_rwlock);
+-	_executablePath = std::move(path);
++	bool notifyExec = false;
++	{
++		std::unique_lock lock(_rwlock);
++		_executablePath = std::move(path);
++		if (_pendingExecNotify) {
++			_pendingExecNotify = false;
++			notifyExec = true;
++		}
++	}
++	if (notifyExec) {
++		_notifyListeningKqchannels(NOTE_EXEC, 0);
++	}
+ };
+ 
+ std::array<uint8_t, 16> DarlingServer::Process::executableUuid() const {

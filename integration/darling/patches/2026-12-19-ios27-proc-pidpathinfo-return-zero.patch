@@ -1,0 +1,29 @@
+--- a/src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/proc_info.c
++++ b/src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/proc_info.c
+@@ -966,6 +966,11 @@
+ 	struct vchroot_unexpand_args args;
+ 	uint64_t fullLength;
+ 
++	if (!buffer)
++		return -EFAULT;
++	if (bufsize < PROC_PIDPATHINFO_SIZE)
++		return -ENOMEM;
++
+ 	int rv = dserver_rpc_get_executable_path(pid, args.path, sizeof(args.path), &fullLength);
+ 
+ 	if (rv < 0) 
+@@ -982,8 +987,12 @@
+ 	if (rv != 0)
+ 		return rv;
+ 
+-	strncpy(buffer, args.path, bufsize);
+-	return strlen(args.path);
++	strncpy(buffer, args.path, (size_t)bufsize - 1);
++	((char*)buffer)[bufsize - 1] = '\0';
++	// XNU's proc_pidpathinfo() leaves retval at 0 on success; libproc's
++	// proc_pidpath() computes strlen(buffer) itself, while direct
++	// PROC_PIDPATHINFO callers check for 0.
++	return 0;
+ }
+ 
+ static long _proc_pidinfo_taskinfo(int32_t pid, void* buffer, int32_t bufsize)
