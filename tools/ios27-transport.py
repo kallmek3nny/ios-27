@@ -354,8 +354,8 @@ fps_hz = None if fps_arg is None else float(fps_arg)
 if fps_hz is not None and not (0 <= fps_hz <= 120):
     raise SystemExit('--fps must be between 0 and 120')
 on_demand_extra = '--on-demand-extra' in sys.argv[2:]
-if audio and not (preview and drain_syslog and universal_iosurface):
-    raise SystemExit('--audio requires the interactive preview and universal IOSurface transport')
+if audio and not (drain_syslog and universal_iosurface):
+    raise SystemExit('--audio requires --drain-syslog and --universal-iosurface')
 if text_input and not (drain_syslog and universal_iosurface):
     raise SystemExit('--text-input requires --drain-syslog and --universal-iosurface')
 if metal and not universal_iosurface:
@@ -650,8 +650,9 @@ try:
         if build['platform'] != 7 or sha256(data).hexdigest() != build['sha256']:
             raise ValueError('Mismatched simulator audio adapter')
         audio_path = remote + '/' + suffix + '-' + name
-        device['audio_socket'] = 'audio-' + suffix.rsplit('-', 1)[1] + '.sock'
-        runas('test', '!', '-e', remote + '/data/' + device['audio_socket'])
+        if preview:
+            device['audio_socket'] = 'audio-' + suffix.rsplit('-', 1)[1] + '.sock'
+            runas('test', '!', '-e', remote + '/data/' + device['audio_socket'])
         runas('test', '!', '-e', audio_path)
         temporary_files[audio_path] = build['sha256']
         temporary_manifest.write_text(json.dumps(temporary_files))
@@ -904,12 +905,13 @@ try:
         if trace:
             defaults['IOS27_TEXT_TRACE'] = '1'
     if audio:
-        audio_socket = '/Volumes/SystemRoot' + remote + '/data/' + device['audio_socket']
-        if len(audio_socket.encode()) >= 104:
-            raise ValueError('Simulator audio socket path too long')
         defaults = bootstrap['Bootstrap']['ChildDefaults']
         defaults['DYLD_INSERT_LIBRARIES'] += ':/Volumes/SystemRoot' + audio_path
-        defaults['X86SIM_AUDIO_SOCKET'] = audio_socket
+        if preview:
+            audio_socket = '/Volumes/SystemRoot' + remote + '/data/' + device['audio_socket']
+            if len(audio_socket.encode()) >= 104:
+                raise ValueError('Simulator audio socket path too long')
+            defaults['X86SIM_AUDIO_SOCKET'] = audio_socket
         if trace:
             defaults['X86SIM_AUDIO_LOG'] = '1'
     data = plistlib.dumps(bootstrap)

@@ -1,0 +1,50 @@
+--- a/duct-tape/src/task.c
++++ b/duct-tape/src/task.c
+@@ -169,6 +169,26 @@
+ 
+ 	ipc_task_init(&task->xnu_task, parent_task ? &parent_task->xnu_task : NULL);
+ 
++	// When replacing a task in-place on execve of the same PID (e.g. xpcproxy_sim -> app),
++	// preserve the existing TASK_FLAVOR_NAME port so external task_name_for_pid() death
++	// monitors (RunningBoard / FrontBoard) do not receive a spurious MACH_NOTIFY_DEAD_NAME
++	// when oldTask is destroyed.
++	if (parent_task != NULL && parent_task->saved_pid == task->saved_pid && task->saved_pid != 0) {
++		itk_lock(&parent_task->xnu_task);
++		ipc_port_t transferred_nport = parent_task->xnu_task.itk_task_ports[TASK_FLAVOR_NAME];
++		if (transferred_nport != IP_NULL) {
++			parent_task->xnu_task.itk_task_ports[TASK_FLAVOR_NAME] = IP_NULL;
++			itk_unlock(&parent_task->xnu_task);
++			ipc_port_t unused_nport = task->xnu_task.itk_task_ports[TASK_FLAVOR_NAME];
++			task->xnu_task.itk_task_ports[TASK_FLAVOR_NAME] = transferred_nport;
++			if (unused_nport != IP_NULL) {
++				ipc_port_dealloc_kernel(unused_nport);
++			}
++		} else {
++			itk_unlock(&parent_task->xnu_task);
++		}
++	}
++
+ 	if (parent_task) {
+ 		task_importance_init_from_parent(&task->xnu_task, &parent_task->xnu_task);
+ 	}
+--- a/duct-tape/xnu/osfmk/kern/ipc_tt.c
++++ b/duct-tape/xnu/osfmk/kern/ipc_tt.c
+@@ -451,7 +451,6 @@
+ 	task->itk_task_ports[TASK_FLAVOR_INSPECT] = IP_NULL;
+ 
+ 	nport = task->itk_task_ports[TASK_FLAVOR_NAME];
+-	assert(nport != IP_NULL);
+ 	task->itk_task_ports[TASK_FLAVOR_NAME] = IP_NULL;
+ 
+ 	if (task->itk_dyld_notify) {
+@@ -535,7 +534,9 @@
+ 		ipc_port_dealloc_kernel(pport);
+ 	}
+ 	ipc_port_dealloc_kernel(kport);
+-	ipc_port_dealloc_kernel(nport);
++	if (nport != IP_NULL) {
++		ipc_port_dealloc_kernel(nport);
++	}
+ 	if (iport != IP_NULL) {
+ 		ipc_port_dealloc_kernel(iport);
+ 	}

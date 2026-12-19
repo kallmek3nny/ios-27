@@ -92,7 +92,7 @@ def main():
             args.network = True
             args.metal = True
             args.simshim = True
-            if not args.headless:
+            if all((kit / name).is_file() for name in ('ios27-audio.dylib', 'ios27-audio.dylib.json')):
                 args.audio = True
         search = args.search or args.system
         text_input = args.text_input or search
@@ -156,8 +156,6 @@ def main():
         if args.network:
             options.append('--network')
         if args.audio:
-            if args.headless:
-                parser.error('--audio requires the foreground Android preview')
             if not all((kit / name).is_file() for name in ('ios27-audio.dylib', 'ios27-audio.dylib.json')):
                 parser.error('build ios27-audio.dylib with tools/build-ios27-audio.py first')
             options.append('--audio')

@@ -276,6 +276,15 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('ls -l "$item/fd"', boot_src)
         self.assertTrue((ROOT / 'integration/darling/patches/2026-12-18-ios27-kernel-access-extended.patch').is_file())
         self.assertTrue((ROOT / 'integration/darling/tests/guest-access-extended.c').is_file())
+        self.assertTrue((ROOT / 'integration/darling/patches/2026-12-19-ios27-dserver-preserve-task-name-port-exec.patch').is_file())
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-task-name-exec.c').is_file())
+
+    def test_headless_full_enables_simaudio_hal_shim(self):
+        ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')
+        tr_src = (ROOT / 'tools' / 'ios27-transport.py').read_text(encoding='utf-8')
+        self.assertNotIn('--audio requires the foreground Android preview', ui_src)
+        self.assertNotIn('--audio requires the interactive preview', tr_src)
+        self.assertIn('if preview:\n            audio_socket =', tr_src)
 
 
 if __name__ == '__main__':
