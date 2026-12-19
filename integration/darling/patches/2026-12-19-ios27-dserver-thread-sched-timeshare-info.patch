@@ -1,0 +1,51 @@
+--- a/src/external/darlingserver/duct-tape/src/thread.c
++++ b/src/external/darlingserver/duct-tape/src/thread.c
+@@ -1485,10 +1485,11 @@
+ 
+ 			thread_lock(xthread);
+ 
+-			// TODO: fill in these values properly
++			// Report POLICY_TIMESHARE (matching thread_policy_get THREAD_EXTENDED_POLICY);
++			// VideoToolbox codecs (H264SW/HEVCSW) require a valid scheduling policy here.
+ 			info->cpu_usage = 0;
+ 			info->flags = 0;
+-			info->policy = 0;
++			info->policy = POLICY_TIMESHARE;
+ 			info->sleep_time = 0;
+ 			info->system_time.seconds = 0;
+ 			info->system_time.microseconds = 0;
+@@ -1533,6 +1534,34 @@
+ 			}
+ 
+ 			return KERN_SUCCESS;
++		};
++
++		case THREAD_SCHED_TIMESHARE_INFO: {
++			if (*thread_info_count < POLICY_TIMESHARE_INFO_COUNT) {
++				return KERN_INVALID_ARGUMENT;
++			}
++			*thread_info_count = POLICY_TIMESHARE_INFO_COUNT;
++			policy_timeshare_info_t ts_info = (policy_timeshare_info_t) thread_info_out;
++			ts_info->max_priority = MAXPRI_USER;
++			ts_info->base_priority = BASEPRI_DEFAULT;
++			ts_info->cur_priority = BASEPRI_DEFAULT;
++			ts_info->depressed = FALSE;
++			ts_info->depress_priority = -1;
++			return KERN_SUCCESS;
++		};
++
++		case THREAD_SCHED_FIFO_INFO: {
++			if (*thread_info_count < POLICY_FIFO_INFO_COUNT) {
++				return KERN_INVALID_ARGUMENT;
++			}
++			return KERN_INVALID_POLICY;
++		};
++
++		case THREAD_SCHED_RR_INFO: {
++			if (*thread_info_count < POLICY_RR_INFO_COUNT) {
++				return KERN_INVALID_ARGUMENT;
++			}
++			return KERN_INVALID_POLICY;
+ 		};
+ 
+ 		default:

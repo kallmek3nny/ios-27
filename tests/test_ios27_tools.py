@@ -318,6 +318,11 @@ class TestCtlModule(unittest.TestCase):
         shim_src = (ROOT / 'integration/darling/tests/guest-metal-shim.m').read_text(encoding='utf-8')
         self.assertIn('ios27_rb_is_transient_xpc_props', shim_src)
         self.assertIn('removePropertiesForIdentifier:', shim_src)
+        vt_patch = (ROOT / 'integration/darling/patches/2026-12-19-ios27-dserver-thread-sched-timeshare-info.patch').read_text(encoding='utf-8')
+        self.assertIn('POLICY_TIMESHARE', vt_patch)
+        self.assertIn('THREAD_SCHED_TIMESHARE_INFO', vt_patch)
+        self.assertIn('KERN_INVALID_POLICY', vt_patch)
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-videotoolbox.m').is_file())
 
     def test_headless_full_enables_simaudio_hal_shim(self):
         ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')
