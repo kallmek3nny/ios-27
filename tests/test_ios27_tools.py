@@ -326,6 +326,22 @@ class TestCtlModule(unittest.TestCase):
         self.assertNotIn('--audio requires the interactive preview', tr_src)
         self.assertIn('if preview:\n            audio_socket =', tr_src)
 
+    def test_sync_phone_plist_defaults_merge(self):
+        import plistlib
+        sync = load_module('ios27_sync_testmod', 'ios27-sync-phone.py')
+        self.assertEqual(sync.DEFAULT_DEVICE_PREFS['com.apple.chrono.plist']['ChronodTaskServiceMaxPoolSize'], 1)
+        self.assertEqual(sync.DEFAULT_DEVICE_PREFS['com.apple.chrono.plist']['taskServiceWatchdogTimeoutInSeconds'], 60)
+        self.assertTrue(sync.DEFAULT_DEVICE_PREFS['com.apple.springboard.plist']['SBDisableAutoDim'])
+        changed, raw = sync.merge_plist_defaults(None, {'a': 1, 'b': True})
+        self.assertTrue(changed)
+        self.assertEqual(plistlib.loads(raw), {'a': 1, 'b': True})
+        changed2, raw2 = sync.merge_plist_defaults(raw, {'a': 1, 'b': True})
+        self.assertFalse(changed2)
+        self.assertEqual(raw2, raw)
+        changed3, raw3 = sync.merge_plist_defaults(raw, {'b': True, 'c': 60})
+        self.assertTrue(changed3)
+        self.assertEqual(plistlib.loads(raw3), {'a': 1, 'b': True, 'c': 60})
+
 
 if __name__ == '__main__':
     unittest.main()

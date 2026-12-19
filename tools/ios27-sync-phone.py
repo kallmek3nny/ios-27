@@ -11,9 +11,11 @@ import datetime
 import hashlib
 import json
 import pathlib
+import plistlib
 import shlex
 import subprocess
 import sys
+import tempfile
 
 TOOLS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
@@ -187,6 +189,79 @@ echo "Seeded $(find "$data/Media/DCIM" -type f | wc -l) sample photo(s) and Addr
         run_adb(serial, 'shell', 'rm', '-f', tmp_remote, check=False, timeout=15)
 
 
+DEFAULT_DEVICE_PREFS: dict[str, dict[str, object]] = {
+    # Prevent chronod's 10 s widget descriptor watchdog from spawn-killing extensions in a loop.
+    'com.apple.chrono.plist': {
+        'ChronodTaskServiceMaxPoolSize': 1,
+        'taskServiceWatchdogTimeoutInSeconds': 60,
+    },
+    # Keep headless SpringBoard awake so idle frames do not dim/lock to black.
+    'com.apple.springboard.plist': {
+        'SBDisableAutoDim': True,
+        'SBDontLockEver': True,
+        'SBDontDimOrLockOnAC': True,
+    },
+}
+
+
+def merge_plist_defaults(raw: bytes | None, required: dict[str, object]) -> tuple[bool, bytes]:
+    """Merge required keys into a binary plist; returns (changed, encoded_bytes)."""
+    existing: dict[str, object] = {}
+    if raw:
+        loaded = plistlib.loads(raw)
+        if isinstance(loaded, dict):
+            existing = dict(loaded)
+    changed = any(existing.get(k) != v for k, v in required.items())
+    if not changed and raw:
+        return False, raw
+    existing.update(required)
+    return True, plistlib.dumps(existing, fmt=plistlib.FMT_BINARY)
+
+
+def ensure_device_preferences(serial: str, package: str, ts: str, dry_run: bool) -> None:
+    """Ensure chronod and SpringBoard tuning plists are present on device."""
+    prefs_dir = 'files/ios27-device-ui/data/Library/Preferences'
+    for name, required in DEFAULT_DEVICE_PREFS.items():
+        remote = f'{prefs_dir}/{name}'
+        raw: bytes | None = None
+        probe = subprocess.run(
+            ['adb', '-s', serial, 'exec-out', 'run-as', package, 'cat', remote],
+            capture_output=True, timeout=15,
+        )
+        if probe.returncode == 0 and probe.stdout:
+            raw = probe.stdout
+        changed, updated = merge_plist_defaults(raw, required)
+        if not changed:
+            print(f'Up to date: {remote}')
+            continue
+        if dry_run:
+            print(f'  [dry-run] Would update {remote} with {sorted(required)}')
+            continue
+        tmp_remote = f'/data/local/tmp/ios27-pref-{ts}-{name}'
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.plist') as tf:
+            tf.write(updated)
+            local_tmp = pathlib.Path(tf.name)
+        try:
+            run_adb(serial, 'push', str(local_tmp), tmp_remote, timeout=30)
+            sh = f'''set -e
+mkdir -p {shlex.quote(prefs_dir)}
+TARGET={shlex.quote(remote)}
+if [ -f "$TARGET" ]; then
+    cp "$TARGET" "${{TARGET}}.bak-{ts}"
+    echo "backup: ${{TARGET}}.bak-{ts}"
+fi
+cp {shlex.quote(tmp_remote)} "$TARGET"
+chmod 600 "$TARGET"
+'''
+            r = runas(serial, package, sh, timeout=20)
+            for line in r.stdout.splitlines():
+                print(' ', line)
+            print(f'Updated {remote} ({len(updated)} B)')
+        finally:
+            local_tmp.unlink(missing_ok=True)
+            run_adb(serial, 'shell', 'rm', '-f', tmp_remote, check=False, timeout=15)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kit', type=pathlib.Path, default=KIT, help='local native-runtime kit directory')
@@ -244,7 +319,10 @@ def main() -> None:
         deploy_binary(serial, args.package, mtlvk_bin, mtlvk_sha_file.read_text().strip(),
                       ['files/darling/bin/mtlvk'], ts, args.dry_run)
 
-    # 3. Optional Apple 24A434 SampleContent seeding (Photos + Contacts)
+    # 4. Ensure chronod watchdog/pool and headless SpringBoard auto-dim preferences
+    ensure_device_preferences(serial, args.package, ts, args.dry_run)
+
+    # 5. Optional Apple 24A434 SampleContent seeding (Photos + Contacts)
     if args.seed_sample_content:
         sc_tar = kit / 'sample-content-24A434.tar.gz'
         sc_sha = kit / 'sample-content-24A434.tar.gz.sha256'
@@ -273,7 +351,7 @@ def main() -> None:
             print('Cleaned stale pfx-sim-* prefixes and app-*.log files.')
 
     print('Sync complete! Ready to boot with:')
-    print('  python tools/ios27-ui.py --system --network --metal --audio')
+    print('  python tools/ios27-ui.py --full')
 
 
 if __name__ == '__main__':
