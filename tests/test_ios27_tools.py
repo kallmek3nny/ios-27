@@ -332,6 +332,7 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('THREAD_SCHED_TIMESHARE_INFO', vt_patch)
         self.assertIn('KERN_INVALID_POLICY', vt_patch)
         self.assertTrue((ROOT / 'integration/darling/tests/guest-videotoolbox.m').is_file())
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-frameworks-parity.m').is_file())
 
     def test_headless_full_enables_simaudio_hal_shim(self):
         ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')
