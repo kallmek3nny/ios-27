@@ -361,14 +361,71 @@ def capture_png(serial: str, out_path: Path, *, auto_orient: bool = False) -> tu
     return len(png), seq
 
 
+_HID_SHIFT = 225  # USB HID Left Shift (0xE1)
+_HID_ASCII_MAP: dict[str, tuple[int, bool]] = {
+    **{chr(ord('a') + i): (4 + i, False) for i in range(26)},
+    **{chr(ord('A') + i): (4 + i, True) for i in range(26)},
+    '1': (30, False), '!': (30, True),
+    '2': (31, False), '@': (31, True),
+    '3': (32, False), '#': (32, True),
+    '4': (33, False), '$': (33, True),
+    '5': (34, False), '%': (34, True),
+    '6': (35, False), '^': (35, True),
+    '7': (36, False), '&': (36, True),
+    '8': (37, False), '*': (37, True),
+    '9': (38, False), '(': (38, True),
+    '0': (39, False), ')': (39, True),
+    '\n': (40, False), '\r': (40, False),
+    '\b': (42, False), '\t': (43, False), ' ': (44, False),
+    '-': (45, False), '_': (45, True),
+    '=': (46, False), '+': (46, True),
+    '[': (47, False), '{': (47, True),
+    ']': (48, False), '}': (48, True),
+    '\\': (49, False), '|': (49, True),
+    ';': (51, False), ':': (51, True),
+    "'": (52, False), '"': (52, True),
+    '`': (53, False), '~': (53, True),
+    ',': (54, False), '<': (54, True),
+    '.': (55, False), '>': (55, True),
+    '/': (56, False), '?': (56, True),
+}
+
+
+def build_hid_type_lines(text: str, *, submit: bool = False) -> list[str]:
+    """Convert ASCII text into SimulatorHID `key down`/`key up` commands."""
+    lines: list[str] = []
+    for ch in text:
+        entry = _HID_ASCII_MAP.get(ch)
+        if not entry:
+            continue
+        usage, shift = entry
+        if shift:
+            lines.append(f'key down {_HID_SHIFT}')
+        lines.append(f'key down {usage}')
+        lines.append(f'key up {usage}')
+        if shift:
+            lines.append(f'key up {_HID_SHIFT}')
+    if submit:
+        lines.extend(('key down 40', 'key up 40'))
+    return lines
+
+
 def send_text(serial: str, text: str, *, submit: bool = False) -> None:
     b64 = base64.b64encode(text.encode('utf-8')).decode('ascii')
     payload = f'+{b64}\n' + ('r\n' if submit else '')
-    subprocess.run(
+    r = subprocess.run(
         ['adb', '-s', serial, 'shell', '-T',
          f'run-as {PACKAGE} files/darling/bin/simhid-send {DATA_REL}/textinput.sock'],
-        input=payload, text=True, check=True, timeout=10,
+        input=payload, text=True, capture_output=True, timeout=10,
     )
+    if r.returncode == 0:
+        return
+    # Headless sessions do not run the Android textinput bridge; fall back to
+    # virtual USB HID keyboard events on simhid.sock.
+    lines = build_hid_type_lines(text, submit=submit)
+    if not lines:
+        raise RuntimeError(f'textinput.sock unavailable and no HID mapping for {text!r}')
+    send_hid(serial, lines)
 
 
 NAMED_GESTURES: dict[str, tuple[float, float, float, float, str, int]] = {

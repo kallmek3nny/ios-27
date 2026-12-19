@@ -279,6 +279,15 @@ class TestCtlModule(unittest.TestCase):
         lx, ly = ctl.unrotate_point(0.03, 0.50, 'landscapeLeft')
         self.assertAlmostEqual(lx, 0.50, places=6)
         self.assertAlmostEqual(ly, 0.03, places=6)
+        self.assertEqual(
+            ctl.build_hid_type_lines('Hi!', submit=True),
+            [
+                'key down 225', 'key down 11', 'key up 11', 'key up 225',
+                'key down 12', 'key up 12',
+                'key down 225', 'key down 30', 'key up 30', 'key up 225',
+                'key down 40', 'key up 40',
+            ],
+        )
 
     def test_boot_session_cleanup_matches_orphan_environ_and_fd(self):
         boot_src = (ROOT / 'tools' / 'ios27-boot.py').read_text(encoding='utf-8')
