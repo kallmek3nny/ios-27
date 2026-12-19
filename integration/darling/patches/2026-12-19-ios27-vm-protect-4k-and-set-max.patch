@@ -1,0 +1,111 @@
+--- a/src/external/darlingserver/duct-tape/src/memory.c
++++ b/src/external/darlingserver/duct-tape/src/memory.c
+@@ -1353,14 +1353,30 @@
+ };
+ 
+ kern_return_t mach_vm_protect(vm_map_t map, mach_vm_offset_t start, mach_vm_size_t size, boolean_t set_maximum, vm_prot_t new_protection) {
+-	// we ignore `set_maximum`
++	if (map == VM_MAP_NULL || map->dtape_task == NULL) {
++		return KERN_INVALID_TASK;
++	}
++	if ((start + size < start) || (new_protection & ~(VM_PROT_ALL | VM_PROT_COPY))) {
++		return KERN_INVALID_ARGUMENT;
++	}
++	if (size == 0) {
++		return KERN_SUCCESS;
++	}
++
++	// Use the host page granularity (4 KB on 4 KB Linux/Android hosts) rather
++	// than XNU's 16 KB compile-time PAGE_MASK so protecting a 4 KB allocation
++	// neither fails on adjacent unmapped pages nor clobbers mapped neighbors.
++	const uintptr_t page_size = (uintptr_t)getpagesize();
++	const uintptr_t page_mask = page_size - 1;
++	if (start + size > UINTPTR_MAX - page_mask) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	uintptr_t end_memaddr = (start + size + page_mask) & ~page_mask;
++	uintptr_t start_memaddr = start & ~page_mask;
++	size_t protect_size = end_memaddr - start_memaddr;
+ 
+ 	int prot = 0;
+-
+-	uintptr_t end_memaddr = mach_vm_round_page(start + size);
+-	uintptr_t start_memaddr = mach_vm_trunc_page(start);
+-	size_t protect_size = end_memaddr - start_memaddr;
+-
+ 	if (new_protection & VM_PROT_READ) {
+ 		prot |= PROT_READ;
+ 	}
+@@ -1371,7 +1387,36 @@
+ 		prot |= PROT_EXEC;
+ 	}
+ 
+-	if (!dtape_hooks->task_change_protection(map->dtape_task->context, start_memaddr, dtape_byte_count_to_page_count_round_up(protect_size), prot)) {
++	if (set_maximum) {
++		// Lowering max protection clamps current protection down to `prot`
++		// without ever elevating existing permissions (e.g. R -> RW).
++		uintptr_t cur = start_memaddr;
++		while (cur < end_memaddr) {
++			dtape_memory_region_info_t region_info;
++			if (!dtape_hooks->task_get_memory_region_info(map->dtape_task->context, cur, &region_info)) {
++				return KERN_INVALID_ADDRESS;
++			}
++			uintptr_t region_end = region_info.start_address + region_info.page_count * page_size;
++			if (region_info.start_address > cur || region_end <= cur) {
++				return KERN_INVALID_ADDRESS;
++			}
++			uintptr_t chunk_end = (region_end < end_memaddr) ? region_end : end_memaddr;
++			int cur_prot = 0;
++			if (region_info.protection & dtape_memory_protection_read) cur_prot |= PROT_READ;
++			if (region_info.protection & dtape_memory_protection_write) cur_prot |= PROT_WRITE;
++			if (region_info.protection & dtape_memory_protection_execute) cur_prot |= PROT_EXEC;
++			int clamped_prot = cur_prot & prot;
++			if (clamped_prot != cur_prot) {
++				if (!dtape_hooks->task_change_protection(map->dtape_task->context, cur, (chunk_end - cur) / page_size, clamped_prot)) {
++					return KERN_FAILURE;
++				}
++			}
++			cur = chunk_end;
++		}
++		return KERN_SUCCESS;
++	}
++
++	if (!dtape_hooks->task_change_protection(map->dtape_task->context, start_memaddr, protect_size / page_size, prot)) {
+ 		return KERN_FAILURE;
+ 	}
+ 
+--- a/src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c
++++ b/src/external/xnu/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c
+@@ -293,8 +293,21 @@
+ 	int prot = 0;
+ 	int ret;
+ 
+-	if (target != 0 && target != mach_task_self())
++	if ((target != 0 && target != mach_task_self()) || set_maximum)
+ 		return MACH_SEND_INVALID_DEST;
++
++	if ((address + size < address) || (new_protection & ~(VM_PROT_ALL | VM_PROT_COPY)))
++		return KERN_INVALID_ARGUMENT;
++
++	if (size == 0)
++		return KERN_SUCCESS;
++
++	uintptr_t page_mask = (uintptr_t)vm_page_size - 1;
++	if (address + size > UINTPTR_MAX - page_mask)
++		return KERN_INVALID_ARGUMENT;
++
++	uintptr_t start_addr = address & ~page_mask;
++	uintptr_t end_addr = (address + size + page_mask) & ~page_mask;
+ 
+ 	if (new_protection & VM_PROT_READ)
+ 		prot |= PROT_READ;
+@@ -303,7 +316,7 @@
+ 	if (new_protection & VM_PROT_EXECUTE)
+ 		prot |= PROT_EXEC;
+ 
+-	ret = mprotect((void*)address, size, prot);
++	ret = mprotect((void*)start_addr, end_addr - start_addr, prot);
+ 	if (ret == -1)
+ 		return KERN_FAILURE;
+ 

@@ -292,6 +292,11 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('MAP_MEM_4K_DATA_ADDR', mem_patch)
         self.assertIn('region_info.shared', mem_patch)
         self.assertTrue((ROOT / 'integration/darling/tests/guest-memory-entry-reuse.c').is_file())
+        vmp_patch = (ROOT / 'integration/darling/patches/2026-12-19-ios27-vm-protect-4k-and-set-max.patch').read_text(encoding='utf-8')
+        self.assertIn('clamped_prot', vmp_patch)
+        self.assertIn('vm_page_size - 1', vmp_patch)
+        self.assertIn('VM_PROT_COPY', vmp_patch)
+        self.assertTrue((ROOT / 'integration/darling/tests/guest-vm-protect-4k.c').is_file())
 
     def test_headless_full_enables_simaudio_hal_shim(self):
         ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')
