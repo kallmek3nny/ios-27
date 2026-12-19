@@ -40,7 +40,9 @@ FULL_EXTRA_SERVICES = (
     'com.apple.CoreAuthentication.daemon', 'com.apple.storekitd', 'com.apple.quicklook.ThumbnailsAgent',
     'com.apple.midiserver-sim', 'com.apple.wcd', 'com.apple.voiced',
     'com.apple.GameController.gamecontrollerd', 'com.apple.PointerUI.pointeruid', 'com.apple.DragUI.druid',
-    'com.apple.nanotimekitcompaniond', 'com.apple.accountsd', 'com.apple.syncdefaultsd', 'com.apple.ctkd',
+    # Exclude com.apple.syncdefaultsd on iOS (matches x86Sim iOS UI): its EndToEndEncryptionAllPlatforms
+    # store traps with SIGTRAP ("Should not lazily create sync manager") and stalls Preview on com.apple.kvsd.
+    'com.apple.nanotimekitcompaniond', 'com.apple.accountsd', 'com.apple.ctkd',
 )
 FULL_EXTRA_ANGELS = ('com.apple.sharinguiservice', 'com.apple.LocalAuthenticationUIService')
 # Siri / MobileAsset / TTS download daemons (~870 MB UAF speech models + SiriAUSP/MauiAUSP/MacinTalkAUSP).

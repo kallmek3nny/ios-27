@@ -100,6 +100,8 @@ class TestUiServiceHygiene(unittest.TestCase):
         # and corrupts DesiredIconState.plist.
         self.assertNotIn('com.apple.appprotectiond', all_services)
         self.assertNotIn('com.apple.managedconfiguration.profiled', all_services)
+        # syncdefaultsd traps with SIGTRAP on EndToEndEncryptionAllPlatforms and stalls Preview on com.apple.kvsd.
+        self.assertNotIn('com.apple.syncdefaultsd', all_services)
         # Core services required for Home Screen, live 3D wallpaper, widgets, and Safari
         self.assertIn('com.apple.chronod', ui.SYSTEM_SERVICES)
         self.assertIn('com.apple.PosterBoard', ui.SYSTEM_ANGELS)
