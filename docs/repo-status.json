@@ -2,9 +2,9 @@
   "schema": 1,
   "repository": "kallmek3nny/ios-27",
   "main_source": {
-    "sha": "34c9c04440345c4d5869776baa7c0282a36984e7",
-    "url": "https://github.com/kallmek3nny/ios-27/commit/34c9c04440345c4d5869776baa7c0282a36984e7",
-    "committed_at": "2026-12-20T17:00:37Z"
+    "sha": "773256d202a03fffeca0aed41c6a5b6a2eb312fd",
+    "url": "https://github.com/kallmek3nny/ios-27/commit/773256d202a03fffeca0aed41c6a5b6a2eb312fd",
+    "committed_at": "2026-12-20T17:33:42Z"
   },
   "method": "only reviewed evidence merged into main can change confirmed target statuses",
   "open_pull_requests": [],
@@ -213,5 +213,5 @@
     "open_pr_page": 50,
     "merged_pr_page": 70
   },
-  "observed_at": "2026-12-20T17:02:01Z"
+  "observed_at": "2026-12-20T17:35:13Z"
 }
