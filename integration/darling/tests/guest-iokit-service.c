@@ -140,13 +140,73 @@ kern_return_t is_io_service_close(mach_port_t connection)
 	return KERN_SUCCESS;
 }
 
+static int matching_contains(const char *buf, mach_msg_type_number_t len, const char *needle)
+{
+	size_t nlen = strlen(needle);
+	if (len < nlen)
+		return 0;
+	for (size_t i = 0; i + nlen <= len; ++i) {
+		if (memcmp(buf + i, needle, nlen) == 0)
+			return 1;
+	}
+	return 0;
+}
+
+kern_return_t is_io_service_get_matching_service_bin(mach_port_t master,
+                                                   io_struct_inband_t matching,
+                                                   mach_msg_type_number_t matchingCnt,
+                                                   mach_port_t *service)
+{
+	if (master != master_port)
+		return kIOReturnBadArgument;
+	*service = matching_contains(matching, matchingCnt, "IOPMrootDomain")
+	           ? power_root : MACH_PORT_NULL;
+	return KERN_SUCCESS;
+}
+
+kern_return_t is_io_service_get_matching_services_bin(mach_port_t master,
+                                                    io_struct_inband_t matching,
+                                                    mach_msg_type_number_t matchingCnt,
+                                                    mach_port_t *existing)
+{
+	(void)matching;
+	(void)matchingCnt;
+	if (master != master_port)
+		return kIOReturnBadArgument;
+	*existing = MACH_PORT_NULL;
+	return kIOReturnUnsupported;
+}
+
+kern_return_t is_io_service_add_notification_bin_64(mach_port_t master,
+                                                    io_name_t notification_type,
+                                                    io_struct_inband_t matching,
+                                                    mach_msg_type_number_t matchingCnt,
+                                                    mach_port_t wake_port,
+                                                    io_async_ref64_t reference,
+                                                    mach_msg_type_number_t referenceCnt,
+                                                    mach_port_t *notification)
+{
+	(void)notification_type;
+	(void)matching;
+	(void)matchingCnt;
+	(void)reference;
+	(void)referenceCnt;
+	if (MACH_PORT_VALID(wake_port))
+		mach_port_deallocate(mach_task_self(), wake_port);
+	*notification = MACH_PORT_NULL;
+	if (master != master_port)
+		return kIOReturnBadArgument;
+	return kIOReturnUnsupported;
+}
+
 static boolean_t dispatch_request(mach_msg_header_t *request, mach_msg_header_t *reply)
 {
 	struct object *object = find_object(request->msgh_local_port);
-	if (request->msgh_id == MACH_NOTIFY_NO_SENDERS && object &&
+	if (request->msgh_id == MACH_NOTIFY_NO_SENDERS &&
 	    request->msgh_size == sizeof(mach_no_senders_notification_t) &&
 	    !MACH_PORT_VALID(request->msgh_remote_port)) {
-		release_object(object);
+		if (object)
+			release_object(object);
 		*(mig_reply_error_t *)reply = (mig_reply_error_t){ .RetCode = MIG_NO_REPLY };
 		return TRUE;
 	}

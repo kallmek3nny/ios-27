@@ -337,6 +337,15 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('DARWIN_GPU_ML_AUDIO_PARITY_OK', gpu_probe)
         self.assertIn('VNClassifyImageRequest', gpu_probe)
         self.assertIn('AudioQueueNewOutput', gpu_probe)
+        web_probe = (ROOT / 'integration/darling/tests/guest-web-net-pdf-nl-parity.m').read_text(encoding='utf-8')
+        self.assertIn('DARWIN_WEB_NET_PDF_NL_OK', web_probe)
+        self.assertIn('WebAssembly.Module', web_probe)
+        self.assertIn('nw_listener_create', web_probe)
+        self.assertIn('PDFDocument', web_probe)
+        iokit_src = (ROOT / 'integration/darling/tests/guest-iokit-service.c').read_text(encoding='utf-8')
+        self.assertIn('is_io_service_get_matching_service_bin', iokit_src)
+        self.assertIn('is_io_service_get_matching_services_bin', iokit_src)
+        self.assertIn('is_io_service_add_notification_bin_64', iokit_src)
 
     def test_headless_full_enables_simaudio_hal_shim(self):
         ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')
