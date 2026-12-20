@@ -4,6 +4,8 @@
     <queries>
         <package android:name="com.fahadali.oneos" />
         <package android:name="org.ios27.host" />
+        <package android:name="df.root" />
+        <package android:name="me.weishu.kernelsu" />
     </queries>
     <application android:label="iOS 27 Add-on" android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false" android:networkSecurityConfig="@xml/addon_network">

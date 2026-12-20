@@ -167,7 +167,13 @@ class TestOneOsSyncAdapter(unittest.TestCase):
             self.assertTrue(any('anchor-missing' in line for line in report), report)
 
     def test_shell_scripts_use_lf_and_strict_safety_guards(self):
-        for name in ('oneos_ios27_preflight.sh', 'oneos_ios27_switch.sh', 'oneos_ios27_return.sh', 'launch-guest.sh'):
+        for name in (
+            'oneos_ios27_preflight.sh',
+            'oneos_ios27_switch.sh',
+            'oneos_ios27_return.sh',
+            'oneos_ios27_takeover.sh',
+            'launch-guest.sh',
+        ):
             p = ONEOS_DIR / 'assets' / name
             raw = p.read_bytes()
             self.assertNotIn(b'\r\n', raw, f'{name} must use LF line endings for Android /system/bin/sh')
@@ -180,6 +186,13 @@ class TestOneOsSyncAdapter(unittest.TestCase):
         self.assertIn('ensure_host_surfaceflinger', sw)
         self.assertIn('OneOSIos27Display', sw)
         self.assertIn('ios27-aaudio-bridge', sw)
+        tk = (ONEOS_DIR / 'assets/oneos_ios27_takeover.sh').read_text(encoding='utf-8')
+        tk_code = '\n'.join(l for l in tk.splitlines() if not l.lstrip().startswith('#'))
+        self.assertIn('ONEOS_RETURN_KEYS', tk_code)
+        self.assertIn('ONEOS_PREPARE_ONLY', tk_code)
+        self.assertIn('libios27_neon_blit.so', tk_code)
+        self.assertNotIn('resetprop', tk_code)
+        self.assertNotIn('persist.', tk_code)
         lg = (ONEOS_DIR / 'assets/launch-guest.sh').read_text(encoding='utf-8')
         self.assertIn('DSERVER_INIT="/usr/libexec/ios27-init-runner-v2"', lg)
         self.assertIn('.init.pid', lg)

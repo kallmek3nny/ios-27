@@ -519,7 +519,13 @@ def build_stage(
     _write_lf(local_out / 'sim.env', ''.join(f'{k}={v}\n' for k, v in sim_env.items()))
 
     # 9. Copy OneOS scripts & ARM64/DEX artifacts
-    for script_name in ('oneos_ios27_preflight.sh', 'oneos_ios27_switch.sh', 'oneos_ios27_return.sh', 'launch-guest.sh'):
+    for script_name in (
+        'oneos_ios27_preflight.sh',
+        'oneos_ios27_switch.sh',
+        'oneos_ios27_return.sh',
+        'oneos_ios27_takeover.sh',
+        'launch-guest.sh',
+    ):
         _write_lf(local_out / script_name, (HERE / 'assets' / script_name).read_text(encoding='utf-8'))
 
     for art in ('OneOSIos27Display.dex', 'ios27-evdev-hid', 'ios27-aaudio-bridge', 'libios27_neon_blit.so'):
@@ -548,7 +554,8 @@ def build_stage(
     _write_lf(local_out / 'session-config.env', '\n'.join(cfg_lines) + '\n')
 
     manifest_items = [
-        'oneos_ios27_preflight.sh', 'oneos_ios27_switch.sh', 'oneos_ios27_return.sh', 'launch-guest.sh',
+        'oneos_ios27_preflight.sh', 'oneos_ios27_switch.sh', 'oneos_ios27_return.sh',
+        'oneos_ios27_takeover.sh', 'launch-guest.sh',
         'OneOSIos27Display.dex', 'ios27-evdev-hid', 'ios27-aaudio-bridge', 'libios27_neon_blit.so',
         'bootstrap.plist', 'sim.env', 'session-config.env',
     ]

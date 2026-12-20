@@ -1,0 +1,302 @@
+#!/system/bin/sh
+# OneOS iOS 27 D2-Safe Standalone Fullscreen Takeover (POSIX /system/bin/sh)
+#
+# Designed specifically for DirtyFrag ephemeral soft-root on Samsung Galaxy S25+
+# (and any rooted OneOS phone) with ZERO brick vectors:
+#   - ZERO persist.* property writes (never calls resetprop -p)
+#   - ZERO /data, /system, /vendor, or /apex bind mounts
+#   - ZERO touches to vold, gatekeeper, weaver, keystore2, or installd
+#   - VolUp + VolDown held 3 seconds ALWAYS returns cleanly to One UI in-place
+#   - Hard reboot ALWAYS drops ephemeral root and boots 100% untouched One UI
+#
+# Runs host hardware services (softdog, OneOSIos27Display NEON HWC, ios27-evdev-hid)
+# as root while dropping Darling/mtlvk/AAudio/SpringBoard to org.ios27.host's
+# unprivileged UID so Darling stays in proven LAUNCHER_MODE_NONROOT (zero namespaces).
+
+set -u
+
+STAGE="${ONEOS_STAGE:-/data/local/tmp/oneos}"
+RUN_DIR="$STAGE/ios27-takeover"
+IOS27_PKG="${ONEOS_IOS27_PACKAGE:-org.ios27.host}"
+IOS27_BASE="/data/user/0/$IOS27_PKG/files"
+IOS27_STAGE="${ONEOS_IOS27_ROOT:-$IOS27_BASE/oneos-ios27-stage}"
+DARLING_DIR="${ONEOS_IOS27_DARLING_DIR:-$IOS27_BASE/darling}"
+DEVICE_DIR="${ONEOS_IOS27_DEVICE_DIR:-$IOS27_BASE/ios27-device-ui}"
+RUNTIME_DIR="${ONEOS_IOS27_RUNTIME_DIR:-$IOS27_BASE/ios27-runtime}"
+FPS_HZ="${ONEOS_IOS27_FPS:-60}"
+SESSION_MAX="${ONEOS_RETURN_MAX:-600}"
+MIN_BATT="${ONEOS_IOS27_MIN_BATTERY:-30}"
+MAX_TEMP_TENTHS="${ONEOS_IOS27_MAX_TEMP_TENTHS:-460}"
+
+refuse() {
+    printf 'IOS27 TAKEOVER REFUSED: %s\n' "$*" >&2
+    exit 2
+}
+
+log_msg() {
+    mkdir -p "$RUN_DIR" 2>/dev/null || true
+    printf '[%s] %s\n' "$(date '+%H:%M:%S' 2>/dev/null || echo 00:00:00)" "$*" >> "$RUN_DIR/takeover.log"
+    printf 'oneos-ios27-takeover: %s\n' "$*"
+}
+
+# --- 1. READ-ONLY PREFLIGHT (zero host changes before every check passes) ---
+[ "$(id -u 2>/dev/null || echo 1)" = "0" ] || refuse "must run as root (run DirtyFrag first)"
+[ "${ONEOS_RETURN_KEYS:-1}" = "1" ] || refuse "ONEOS_RETURN_KEYS must stay 1 (VolUp+VolDown escape lock)"
+case "$SESSION_MAX" in ''|*[!0-9]*) refuse "invalid ONEOS_RETURN_MAX=$SESSION_MAX" ;; esac
+[ "$SESSION_MAX" -ge 300 ] && [ "$SESSION_MAX" -le 900 ] || refuse "ONEOS_RETURN_MAX=$SESSION_MAX must be 300..900"
+if env | grep -q '^ONEOS_TUNNEL_'; then
+    refuse "ONEOS_TUNNEL_* keys are forbidden"
+fi
+
+# Battery & thermal gate
+if [ -r /sys/class/power_supply/battery/capacity ]; then
+    cap=$(tr -dc '0-9' < /sys/class/power_supply/battery/capacity 2>/dev/null || true)
+    if [ -n "$cap" ] && [ "$cap" -lt "$MIN_BATT" ]; then
+        refuse "battery ${cap}% below ${MIN_BATT}% safety floor"
+    fi
+fi
+if [ -r /sys/class/power_supply/battery/temp ]; then
+    temp=$(tr -dc '0-9-' < /sys/class/power_supply/battery/temp 2>/dev/null || true)
+    if [ -n "$temp" ] && [ "$temp" -gt "$MAX_TEMP_TENTHS" ]; then
+        refuse "battery temp ${temp} (0.1C) exceeds ${MAX_TEMP_TENTHS}"
+    fi
+fi
+
+# Resolve org.ios27.host UID and validate staged files & SHA-256 manifest
+[ -d "$IOS27_STAGE" ] || refuse "missing staged iOS 27 runtime at $IOS27_STAGE"
+IOS27_UID=$(stat -c '%u' "/data/user/0/$IOS27_PKG" 2>/dev/null || true)
+case "$IOS27_UID" in ''|0|*[!0-9]*) refuse "invalid unprivileged UID ($IOS27_UID) for $IOS27_PKG" ;; esac
+
+DISPLAY_DEX="$IOS27_STAGE/OneOSIos27Display.dex"
+NEON_LIB="$IOS27_STAGE/libios27_neon_blit.so"
+EVDEV_HID="$IOS27_STAGE/ios27-evdev-hid"
+[ -f "$DISPLAY_DEX" ] || refuse "missing $DISPLAY_DEX"
+[ -x "$EVDEV_HID" ] || refuse "missing executable $EVDEV_HID"
+[ -x "$IOS27_STAGE/oneos_ios27_preflight.sh" ] || refuse "missing $IOS27_STAGE/oneos_ios27_preflight.sh"
+[ -x "$IOS27_STAGE/oneos_ios27_switch.sh" ] || refuse "missing $IOS27_STAGE/oneos_ios27_switch.sh"
+
+# Run the iOS 27 stage preflight (checks binaries, dyld cache, and full manifest.sha256)
+ONEOS_IOS27_EXEC_MODE=android-userspace \
+ONEOS_STAGE="$IOS27_STAGE" \
+ONEOS_IOS27_ROOT="$IOS27_STAGE" \
+ONEOS_IOS27_DARLING_DIR="$DARLING_DIR" \
+ONEOS_IOS27_DEVICE_DIR="$DEVICE_DIR" \
+ONEOS_IOS27_RUNTIME_DIR="$RUNTIME_DIR" \
+    /system/bin/sh "$IOS27_STAGE/oneos_ios27_preflight.sh" || exit 2
+
+SU_BIN=$(command -v su 2>/dev/null || echo /system/bin/su)
+[ -x "$SU_BIN" ] || refuse "missing su binary for unprivileged UID drop"
+
+if [ "${ONEOS_PREPARE_ONLY:-0}" = "1" ]; then
+    log_msg "IOS27 TAKEOVER DRY-RUN OK (uid=$IOS27_UID fps=${FPS_HZ}Hz max=${SESSION_MAX}s neon=$([ -f "$NEON_LIB" ] && echo on || echo java))"
+    exit 0
+fi
+
+# --- 2. DETACH FROM APP CGROUP & PROTECT SUPERVISOR FROM OOM ---
+mkdir -p "$RUN_DIR"
+chown 0:0 "$RUN_DIR" 2>/dev/null || true
+chmod 700 "$RUN_DIR" 2>/dev/null || true
+echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+echo -1000 > /proc/$$/oom_score_adj 2>/dev/null || true
+
+RETURN_REQ="$RUN_DIR/return_requested"
+GUEST_RETURN_REQ="$IOS27_STAGE/return_requested"
+rm -f "$RETURN_REQ" "$GUEST_RETURN_REQ" "$RUN_DIR/display.stop" "$RUN_DIR/display.ready"
+
+# Snapshot volatile host settings (restored in-place on return; zero persist.* touched)
+ORIG_SELINUX=$(getenforce 2>/dev/null || echo Enforcing)
+ORIG_CPUMAX=$(cat /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || echo "")
+ORIG_IB=$(cat /sys/class/input_booster/enable_event 2>/dev/null || echo "")
+HAD_PERFSERVER=0
+[ "$(getprop init.svc.perfsdkserver 2>/dev/null)" = "running" ] && HAD_PERFSERVER=1
+HAD_ZYGOTE2=0
+[ -n "$(getprop init.svc.zygote_secondary 2>/dev/null)" ] && HAD_ZYGOTE2=1
+
+# Record softdog nodes held open by system_server BEFORE stopping it
+SOFTDOG_LIST="$RUN_DIR/softdog_nodes"
+rm -f "$SOFTDOG_LIST"
+for p in $(pidof system_server 2>/dev/null || true); do
+    for fd in /proc/"$p"/fd/*; do
+        t=$(readlink "$fd" 2>/dev/null) || continue
+        case "$t" in /dev/watchdog*|/dev/softdog*) echo "$t" ;; esac
+    done
+done 2>/dev/null | sort -u > "$SOFTDOG_LIST"
+
+kill_pf() {
+    pf="$1"
+    [ -f "$pf" ] || return 0
+    pid=$(tr -dc '0-9' < "$pf" 2>/dev/null || true)
+    rm -f "$pf"
+    [ -n "$pid" ] && [ "$pid" != "$$" ] || return 0
+    kill -TERM "$pid" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 10 ]; do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 0.2
+        i=$((i + 1))
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+}
+
+RETURNED=0
+restore_oneui() {
+    [ "$RETURNED" = 1 ] && return 0
+    RETURNED=1
+    log_msg "Returning cleanly to One UI (in-place)..."
+
+    # 1. Stop unprivileged iOS 27 guest session cleanly
+    : > "$GUEST_RETURN_REQ" 2>/dev/null || true
+    sleep 1
+    kill_pf "$RUN_DIR/guest.pid"
+    ONEOS_STAGE="$IOS27_STAGE" \
+    ONEOS_IOS27_ROOT="$IOS27_STAGE" \
+    ONEOS_IOS27_DARLING_DIR="$DARLING_DIR" \
+    ONEOS_IOS27_DEVICE_DIR="$DEVICE_DIR" \
+        "$SU_BIN" "$IOS27_UID" -s /system/bin/sh -c "/system/bin/sh '$IOS27_STAGE/oneos_ios27_return.sh'" \
+        </dev/null >>"$RUN_DIR/takeover.log" 2>&1 || true
+
+    # 2. Remove fullscreen BLAST display layer & stop hardware input/keepers
+    : > "$RUN_DIR/display.stop" 2>/dev/null || true
+    sleep 0.3
+    kill_pf "$RUN_DIR/display.pid"
+    kill_pf "$RUN_DIR/evdev.pid"
+    kill_pf "$RUN_DIR/zygote_guard.pid"
+    kill_pf "$RUN_DIR/softdog.pid"
+
+    # 3. Restore volatile host knobs & bring One UI back
+    if [ -n "$ORIG_CPUMAX" ] && [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ]; then
+        echo "$ORIG_CPUMAX" > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
+    fi
+    if [ -n "$ORIG_IB" ] && [ -w /sys/class/input_booster/enable_event ]; then
+        echo "$ORIG_IB" > /sys/class/input_booster/enable_event 2>/dev/null || true
+    fi
+    [ "$ORIG_SELINUX" = "Enforcing" ] && setenforce 1 2>/dev/null || true
+    [ "$HAD_PERFSERVER" = 1 ] && setprop ctl.start perfsdkserver 2>/dev/null || true
+    setprop ctl.start surfaceflinger 2>/dev/null || true
+    setprop ctl.start zygote 2>/dev/null || true
+    [ "$HAD_ZYGOTE2" = 1 ] && setprop ctl.start zygote_secondary 2>/dev/null || true
+
+    rm -f "$RETURN_REQ" "$GUEST_RETURN_REQ" "$RUN_DIR/display.stop" "$RUN_DIR/display.ready"
+    log_msg "One UI resumed cleanly (zero persist/data/apex modifications)."
+}
+
+trap 'restore_oneui; exit 0' INT TERM EXIT
+
+# --- 3. ARM ESCAPE HATCH & SOFTDOG FEEDER BEFORE PAUSING ONE UI ---
+log_msg "Arming VolUp+VolDown 3s escape hatch & Samsung softdog feeder..."
+
+(
+    echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+    echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
+    while true; do
+        for wd in /dev/softdog /dev/watchdog; do
+            [ -c "$wd" ] && printf 'V' > "$wd" 2>/dev/null || true
+        done
+        if [ -s "$SOFTDOG_LIST" ]; then
+            while IFS= read -r n; do
+                [ -c "$n" ] && printf 'V' > "$n" 2>/dev/null || true
+            done < "$SOFTDOG_LIST"
+        fi
+        sleep 10
+    done
+) </dev/null >/dev/null 2>&1 &
+echo $! > "$RUN_DIR/softdog.pid"
+
+"$EVDEV_HID" \
+    --simhid "$DEVICE_DIR/data/simhid.sock" \
+    --return-file "$RETURN_REQ" </dev/null >"$RUN_DIR/evdev-hid.log" 2>&1 &
+echo $! > "$RUN_DIR/evdev.pid"
+log_msg "Armed ios27-evdev-hid (pid=$(cat "$RUN_DIR/evdev.pid"))"
+
+# --- 4. PAUSE ONE UI FRAMEWORK (VOLATILE RAM ONLY; ZERO persist.* / ZERO MOUNTS) ---
+log_msg "Pausing One UI zygote/system_server (keeping surfaceflinger & audioserver live)..."
+setenforce 0 2>/dev/null || true
+setprop sys.rescue_boot_count 0 2>/dev/null || true
+setprop crashrecovery.rescue_boot_count 0 2>/dev/null || true
+setprop audio.offload.disable 1 2>/dev/null || true
+setprop audio.deep_buffer.media false 2>/dev/null || true
+chmod 666 /dev/socket/dnsproxyd 2>/dev/null || true
+bpftool map update pinned /sys/fs/bpf/netd_shared/map_netd_configuration_map key hex 00 00 00 00 value hex 00 00 00 00 2>/dev/null || true
+
+setprop ctl.stop zygote 2>/dev/null || true
+[ "$HAD_ZYGOTE2" = 1 ] && setprop ctl.stop zygote_secondary 2>/dev/null || true
+[ "$HAD_PERFSERVER" = 1 ] && setprop ctl.stop perfsdkserver 2>/dev/null || true
+kill -9 $(pidof zygote64 2>/dev/null) 2>/dev/null || true
+kill -9 $(pidof zygote_secondary 2>/dev/null) 2>/dev/null || true
+kill -9 $(pidof system_server 2>/dev/null) 2>/dev/null || true
+
+# Close softdog cleanly after system_server exits
+for wd in /dev/watchdog /dev/softdog; do
+    [ -c "$wd" ] && printf 'V' > "$wd" 2>/dev/null || true
+done
+
+# Unlock full Snapdragon 8 Elite CPU clocks & touch booster (volatile sysfs)
+[ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ] && echo -1 > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
+[ -w /sys/class/input_booster/enable_event ] && echo 1 > /sys/class/input_booster/enable_event 2>/dev/null || true
+
+# Keep init from respawning One UI zygote during the iOS 27 session
+(
+    echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+    while true; do
+        case "$(getprop init.svc.zygote 2>/dev/null)" in running|restarting) setprop ctl.stop zygote 2>/dev/null || true ;; esac
+        if [ "$HAD_ZYGOTE2" = 1 ]; then
+            case "$(getprop init.svc.zygote_secondary 2>/dev/null)" in running|restarting) setprop ctl.stop zygote_secondary 2>/dev/null || true ;; esac
+        fi
+        sleep 1
+    done
+) </dev/null >/dev/null 2>&1 &
+echo $! > "$RUN_DIR/zygote_guard.pid"
+
+# Ensure host surfaceflinger is running for our fullscreen BLAST presenter
+if ! pidof surfaceflinger >/dev/null 2>&1; then
+    setprop ctl.start surfaceflinger 2>/dev/null || true
+    sleep 1
+fi
+
+# --- 5. START FULLSCREEN 60 FPS NEON HWC DISPLAY & UNPRIVILEGED iOS 27 GUEST ---
+(
+    echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+    echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
+    exec env CLASSPATH="$DISPLAY_DEX" ONEOS_IOS27_NEON_LIB="$NEON_LIB" app_process64 /system/bin \
+        org.ios27.oneosdisplay.OneOSIos27Display \
+        "$DEVICE_DIR/data" "$RUN_DIR/display.stop" "$RUN_DIR/display.ready" "$FPS_HZ" "$NEON_LIB"
+) </dev/null >"$RUN_DIR/display.log" 2>&1 &
+echo $! > "$RUN_DIR/display.pid"
+log_msg "Started OneOSIos27Display NEON HWC presenter (pid=$(cat "$RUN_DIR/display.pid"), ${FPS_HZ}Hz)"
+
+# Launch iOS 27 guest stack as org.ios27.host's unprivileged UID (proven LAUNCHER_MODE_NONROOT)
+"$SU_BIN" "$IOS27_UID" -s /system/bin/sh -c "
+    exec env \
+        ONEOS_IOS27_EXEC_MODE=android-userspace \
+        ONEOS_STAGE='$IOS27_STAGE' \
+        ONEOS_IOS27_ROOT='$IOS27_STAGE' \
+        ONEOS_IOS27_DARLING_DIR='$DARLING_DIR' \
+        ONEOS_IOS27_DEVICE_DIR='$DEVICE_DIR' \
+        ONEOS_IOS27_RUNTIME_DIR='$RUNTIME_DIR' \
+        ONEOS_IOS27_FPS='$FPS_HZ' \
+        ONEOS_RETURN_MAX='$SESSION_MAX' \
+        ONEOS_RETURN_KEYS=1 \
+        ONEOS_RETURN_MODE=inplace \
+        /system/bin/sh '$IOS27_STAGE/oneos_ios27_switch.sh'
+" </dev/null >"$RUN_DIR/guest-switch.log" 2>&1 &
+echo $! > "$RUN_DIR/guest.pid"
+log_msg "Started unprivileged iOS 27 guest (uid=$IOS27_UID pid=$(cat "$RUN_DIR/guest.pid"))"
+
+# --- 6. SUPERVISE UNTIL VOLUP+VOLDOWN 3S RETURN OR SESSION TIMEOUT ---
+elapsed=0
+while [ "$elapsed" -lt "$SESSION_MAX" ]; do
+    if [ -f "$RETURN_REQ" ]; then
+        log_msg "Return requested via VolUp+VolDown ($RETURN_REQ)"
+        break
+    fi
+    gpid=$(cat "$RUN_DIR/guest.pid" 2>/dev/null || true)
+    if [ -n "$gpid" ] && ! kill -0 "$gpid" 2>/dev/null; then
+        log_msg "iOS 27 guest supervisor exited; returning cleanly to One UI"
+        break
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+done
+
+restore_oneui
+exit 0

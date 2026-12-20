@@ -189,6 +189,7 @@ STANDALONE_FILES: tuple[tuple[Path, str], ...] = (
     (HERE / 'assets/oneos_ios27_preflight.sh', 'switcher/assets/ios27/oneos_ios27_preflight.sh'),
     (HERE / 'assets/oneos_ios27_switch.sh', 'switcher/assets/ios27/oneos_ios27_switch.sh'),
     (HERE / 'assets/oneos_ios27_return.sh', 'switcher/assets/ios27/oneos_ios27_return.sh'),
+    (HERE / 'assets/oneos_ios27_takeover.sh', 'switcher/assets/ios27/oneos_ios27_takeover.sh'),
     (HERE / 'assets/launch-guest.sh', 'switcher/assets/ios27/launch-guest.sh'),
     (HERE / 'native/ios27_evdev_map.h', 'switcher/native/ios27_evdev_map.h'),
     (HERE / 'native/ios27_evdev_hid.c', 'switcher/native/ios27_evdev_hid.c'),
