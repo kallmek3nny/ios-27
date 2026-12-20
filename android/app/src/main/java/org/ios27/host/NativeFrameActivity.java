@@ -138,6 +138,9 @@ public final class NativeFrameActivity extends Activity {
         diagnostics = getIntent().getBooleanExtra("diagnostics", false);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        WindowManager.LayoutParams wlp = getWindow().getAttributes();
+        wlp.preferredRefreshRate = 120f;
+        getWindow().setAttributes(wlp);
         File data = new File(new File(getFilesDir(), device), "data");
         String audioSocket = getIntent().getStringExtra("audioSocket");
         if (audioSocket != null && audioSocket.matches("audio-[0-9a-f]{8}\\.sock")) {
@@ -273,7 +276,7 @@ public final class NativeFrameActivity extends Activity {
         }
         if (gpsEnabled) startGpsUpdates();
         lastModified = -1;
-        sampling = reader.scheduleWithFixedDelay(this::loadFrame, 0, 16, TimeUnit.MILLISECONDS);
+        sampling = reader.scheduleWithFixedDelay(this::loadFrame, 0, 8, TimeUnit.MILLISECONDS);
     }
 
     private void message(String value) {

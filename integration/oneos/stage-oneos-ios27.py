@@ -504,6 +504,18 @@ def build_stage(
     bootstrap['Bootstrap']['ChildDefaults']['DYLD_INSERT_LIBRARIES'] = ':'.join(child_inserts)
     (local_out / 'bootstrap.plist').write_bytes(plistlib.dumps(bootstrap))
 
+    # 7b. Write bootstrap-tmpfs.plist for rooted OneOS takeover (puts framebuffer.ring in /tmp tmpfs RAM,
+    #     eliminating F2FS flash writeback & 130ms copy spikes while keeping unrooted preview untouched).
+    bootstrap_tmpfs = plistlib.loads(plistlib.dumps(bootstrap))
+    tmpfs_ring = vpath('/tmp/ios27-fb/framebuffer.ring')
+    tmpfs_out = vpath('/dev/null')
+    for key in ('Self', 'Child', 'ChildDefaults'):
+        bootstrap_tmpfs['Bootstrap'][key]['SIMFB_RING'] = tmpfs_ring
+        bootstrap_tmpfs['Bootstrap'][key]['SIMFB_OUT'] = tmpfs_out
+        bootstrap_tmpfs['Bootstrap'][key]['SIMFB_RING_IDLE_MS'] = '0'
+        bootstrap_tmpfs['Bootstrap'][key]['SIMFB_HZ'] = str(fps)
+    (local_out / 'bootstrap-tmpfs.plist').write_bytes(plistlib.dumps(bootstrap_tmpfs))
+
     # 8. Write sim.env
     sim_env = dict(
         line.split('=', 1)
@@ -557,7 +569,7 @@ def build_stage(
         'oneos_ios27_preflight.sh', 'oneos_ios27_switch.sh', 'oneos_ios27_return.sh',
         'oneos_ios27_takeover.sh', 'launch-guest.sh',
         'OneOSIos27Display.dex', 'ios27-evdev-hid', 'ios27-aaudio-bridge', 'libios27_neon_blit.so',
-        'bootstrap.plist', 'sim.env', 'session-config.env',
+        'bootstrap.plist', 'bootstrap-tmpfs.plist', 'sim.env', 'session-config.env',
     ]
     manifest_lines = []
     for rel in manifest_items:

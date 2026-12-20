@@ -51,6 +51,7 @@ public final class OneOSIos27Display {
 
     private static native long nativeOpenRing(String path);
     private static native void nativeCloseRing(long handle);
+    private static native int nativeWaitFrame(long handle, int timeoutMs);
     private static native int nativeBlitRing(long handle, Surface surface, int[] outDims);
 
     private static boolean tryLoadNeon(String explicitPath) {
@@ -258,7 +259,28 @@ public final class OneOSIos27Display {
         } catch (Exception ignored) { }
     }
 
-    private void runLoop(File dataDir, File stopFile, File readyFile, int targetFps, String neonLibPath) throws Exception {
+    private static void requestHighRefreshRate(Surface surface, Object tx, Class<?> sc, Object layer, float hz) {
+        // Tell Samsung LTPO SurfaceFlinger to stay at 120 Hz (or targetFps) instead of idling down to 24 Hz.
+        float want = Math.max(60f, Math.min(120f, hz));
+        try {
+            call(surface, "setFrameRate", new Class<?>[]{float.class, int.class, int.class}, want, 1, 1);
+        } catch (Exception ignored) {
+            try {
+                call(surface, "setFrameRate", new Class<?>[]{float.class, int.class}, want, 1);
+            } catch (Exception ignored2) { }
+        }
+        try {
+            call(tx, "setFrameRate", new Class<?>[]{sc, float.class, int.class, int.class}, layer, want, 1, 1);
+            call(tx, "apply", new Class<?>[]{});
+        } catch (Exception ignored) {
+            try {
+                call(tx, "setFrameRate", new Class<?>[]{sc, float.class, int.class}, layer, want, 1);
+                call(tx, "apply", new Class<?>[]{});
+            } catch (Exception ignored2) { }
+        }
+    }
+
+    private void runLoop(File dataDir, File stopFile, File readyFile, int targetFps, String neonLibPath, String ringOverride) throws Exception {
         boolean useNeon = tryLoadNeon(neonLibPath);
         long neonHandle = 0L;
         int[] neonDims = new int[2];
@@ -307,25 +329,44 @@ public final class OneOSIos27Display {
                     layer, bufW, bufH, 1);
         }
         Surface surface = (Surface) call(queue, "createSurface", new Class<?>[]{});
+        float panelTargetHz = Math.max(120f, (float) targetFps);
+        requestHighRefreshRate(surface, tx, sc, layer, panelTargetHz);
 
-        File ringFile = new File(dataDir, "framebuffer.ring");
+        String envRing = (ringOverride != null && !ringOverride.isEmpty())
+                ? ringOverride : System.getenv("ONEOS_IOS27_RING_PATH");
+        File ringFile = (envRing != null && !envRing.isEmpty())
+                ? new File(envRing) : new File(dataDir, "framebuffer.ring");
         File bgraFile = new File(dataDir, "framebuffer.bgra");
         Paint paint = new Paint();
         Bitmap bitmap = null;
         long framePeriodMs = Math.max(8L, 1000L / Math.max(1, targetFps));
-        boolean splashDrawn = false;
+        // Never call surface.lockHardwareCanvas() before nativeBlitRing()!
+        // lockHardwareCanvas() binds NATIVE_WINDOW_API_EGL to the BLASTBufferQueue Surface,
+        // causing ANativeWindow_lock() (NATIVE_WINDOW_API_CPU) to fail with -EINVAL and
+        // forcing a fallback to slow Java Bitmap.setPixels. bgLayer already renders OLED black
+        // instantaneously while waiting for frame #1.
+        boolean splashDrawn = useNeon;
         boolean readyMarked = false;
         boolean[] hwAllowed = new boolean[]{true};
         int dimCheckTick = 0;
+        long fpsWindowStartNs = System.nanoTime();
+        int fpsWindowFrames = 0;
 
         try {
             if (useNeon) {
                 neonHandle = nativeOpenRing(ringFile.getAbsolutePath());
                 if (neonHandle == 0L) useNeon = false;
             }
+            System.out.println("OneOSIos27Display: started neon=" + useNeon
+                    + " ring=" + ringFile.getAbsolutePath()
+                    + " panel=" + size[0] + "x" + size[1] + " targetHz=" + panelTargetHz);
+            if (useNeon && !readyMarked) {
+                writeReady(readyFile);
+                readyMarked = true;
+            }
             while (!stopFile.exists()) {
                 long t0 = System.nanoTime();
-                if (++dimCheckTick >= 60) {
+                if (++dimCheckTick >= 120) {
                     dimCheckTick = 0;
                     try {
                         int[] cur = panelDimensions();
@@ -343,10 +384,12 @@ public final class OneOSIos27Display {
                     if (nrc > 0) {
                         gotFrame = true;
                         postedNative = true;
+                        fpsWindowFrames++;
                         if (neonDims[0] > 0 && neonDims[1] > 0 && (bufW != neonDims[0] || bufH != neonDims[1])) {
                             bufW = neonDims[0];
                             bufH = neonDims[1];
                             applyLayerTransform(tx, sc, layer, size[0], size[1], bufW, bufH);
+                            requestHighRefreshRate(surface, tx, sc, layer, panelTargetHz);
                         }
                         if (!readyMarked) {
                             writeReady(readyFile);
@@ -371,12 +414,14 @@ public final class OneOSIos27Display {
                 }
 
                 if (gotFrame && !postedNative) {
+                    fpsWindowFrames++;
                     if (bufW != frameW || bufH != frameH) {
                         bufW = frameW;
                         bufH = frameH;
                         call(queue, "update", new Class<?>[]{sc, int.class, int.class, int.class},
                                 layer, bufW, bufH, 1);
                         applyLayerTransform(tx, sc, layer, size[0], size[1], bufW, bufH);
+                        requestHighRefreshRate(surface, tx, sc, layer, panelTargetHz);
                     }
                     if (bitmap == null || bitmap.getWidth() != frameW || bitmap.getHeight() != frameH) {
                         if (bitmap != null) bitmap.recycle();
@@ -394,7 +439,7 @@ public final class OneOSIos27Display {
                         writeReady(readyFile);
                         readyMarked = true;
                     }
-                } else if (!splashDrawn) {
+                } else if (!splashDrawn && !gotFrame) {
                     Canvas canvas = lockFastCanvas(surface, hwAllowed);
                     try {
                         canvas.drawColor(Color.BLACK);
@@ -415,9 +460,28 @@ public final class OneOSIos27Display {
                     }
                 }
 
-                long spentMs = (System.nanoTime() - t0) / 1_000_000L;
-                long sleepMs = gotFrame ? Math.max(1L, framePeriodMs - spentMs) : Math.max(framePeriodMs, 33L);
-                Thread.sleep(sleepMs);
+                long nowNs = System.nanoTime();
+                if (nowNs - fpsWindowStartNs >= 5_000_000_000L) {
+                    if (fpsWindowFrames > 0) {
+                        double fps = fpsWindowFrames * 1e9 / (nowNs - fpsWindowStartNs);
+                        System.out.printf("OneOSIos27Display: neon=%s %.1f fps (%dx%d -> %dx%d)%n",
+                                useNeon ? "1" : "0", fps, bufW, bufH, size[0], size[1]);
+                    }
+                    fpsWindowFrames = 0;
+                    fpsWindowStartNs = nowNs;
+                }
+
+                if (useNeon && neonHandle != 0L) {
+                    // Event-driven FUTEX_WAIT on ring->seq: wakes in <50 us when SimFramebuffer publishes,
+                    // zero polling jitter, zero idle CPU.
+                    if (!gotFrame) {
+                        nativeWaitFrame(neonHandle, 50);
+                    }
+                } else {
+                    long spentMs = (System.nanoTime() - t0) / 1_000_000L;
+                    long sleepMs = gotFrame ? Math.max(1L, framePeriodMs - spentMs) : 8L;
+                    Thread.sleep(sleepMs);
+                }
             }
         } finally {
             if (neonHandle != 0L) nativeCloseRing(neonHandle);
@@ -438,7 +502,7 @@ public final class OneOSIos27Display {
 
     public static void main(String[] args) throws Exception {
         if (args.length < 2) {
-            System.err.println("usage: OneOSIos27Display <ios27-data-dir> <stop-file> [ready-file] [fps]");
+            System.err.println("usage: OneOSIos27Display <ios27-data-dir> <stop-file> [ready-file] [fps] [neon-lib] [ring-path]");
             System.exit(2);
         }
         File dataDir = new File(args[0]);
@@ -450,6 +514,7 @@ public final class OneOSIos27Display {
             catch (NumberFormatException ignored) { }
         }
         String neonLib = (args.length >= 5) ? args[4] : null;
-        new OneOSIos27Display().runLoop(dataDir, stopFile, readyFile, fps, neonLib);
+        String ringPath = (args.length >= 6) ? args[5] : null;
+        new OneOSIos27Display().runLoop(dataDir, stopFile, readyFile, fps, neonLib, ringPath);
     }
 }

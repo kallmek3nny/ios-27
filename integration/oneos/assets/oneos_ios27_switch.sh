@@ -87,6 +87,7 @@ ensure_host_surfaceflinger() {
 cleanup_and_return() {
     trap '' INT TERM
     status_note "Stopping iOS 27 guest session..."
+    rm -f "$IOS27_ROOT/return_requested" 2>/dev/null || true
     /system/bin/sh "$SCRIPT_DIR/oneos_ios27_return.sh"
     if [ "$EXEC_MODE" = "oneos-container" ] && [ -x "$STAGE/return_to_oneui.sh" ]; then
         status_note "Handing control back to OneOS return_to_oneui.sh"

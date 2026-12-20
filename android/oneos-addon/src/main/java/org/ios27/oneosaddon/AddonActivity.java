@@ -132,7 +132,7 @@ public final class AddonActivity extends Activity {
 
             LinearLayout takeoverCard = card(content, dp, "#142130", "#2F5B88");
             text(takeoverCard, "OneOS Fullscreen Boot (DirtyFrag / Root)", 15, "#7CC6FE");
-            takeoverBtn = button(takeoverCard, "Boot iOS 27 (OneOS Fullscreen · 60 FPS NEON)", this::confirmTakeover);
+            takeoverBtn = button(takeoverCard, "Boot iOS 27 (OneOS Fullscreen · 120 Hz NEON)", this::confirmTakeover);
             dryRunBtn = button(takeoverCard, "Verify Root & D2-Safe Dry-Run (No Switch)", this::runSafeDryRun);
             rootLog = text(takeoverCard, "Tap Dry-Run first to verify KernelSU grant, manifest.sha256, and NEON HWC stage.",
                     12, "#B8C6D9");
@@ -311,7 +311,7 @@ public final class AddonActivity extends Activity {
             return;
         }
         StringBuilder msg = new StringBuilder();
-        msg.append("This pauses One UI's zygote/system_server and launches fullscreen 60 FPS NEON iOS 27.\n\n")
+        msg.append("This pauses One UI's zygote/system_server and launches fullscreen 120 Hz FUTEX+NEON iOS 27 (uncapped 4.47 GHz CPU / 1.20 GHz GPU + tmpfs RAM ring).\n\n")
                 .append("Safety guarantees:\n")
                 .append("• ZERO persist.* property writes\n")
                 .append("• ZERO /data or /apex bind mounts\n")
@@ -332,7 +332,7 @@ public final class AddonActivity extends Activity {
     private void launchTakeover() {
         if (rootLog != null) rootLog.setText("Starting D2-safe OneOS iOS 27 takeover (hold VolUp+VolDown 3s to return)…");
         worker.execute(() -> {
-            String cmd = "ONEOS_RETURN_KEYS=1 ONEOS_RETURN_MAX=600 ONEOS_IOS27_FPS=60 "
+            String cmd = "ONEOS_RETURN_KEYS=1 ONEOS_RETURN_MAX=600 ONEOS_IOS27_FPS=120 "
                     + "setsid /system/bin/sh " + TAKEOVER_SCRIPT
                     + " </dev/null >/data/local/tmp/oneos-ios27-launch.log 2>&1 & "
                     + "sleep 1; head -n 12 /data/local/tmp/oneos-ios27-launch.log 2>/dev/null || echo launched";

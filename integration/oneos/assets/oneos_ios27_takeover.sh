@@ -23,10 +23,12 @@ IOS27_STAGE="${ONEOS_IOS27_ROOT:-$IOS27_BASE/oneos-ios27-stage}"
 DARLING_DIR="${ONEOS_IOS27_DARLING_DIR:-$IOS27_BASE/darling}"
 DEVICE_DIR="${ONEOS_IOS27_DEVICE_DIR:-$IOS27_BASE/ios27-device-ui}"
 RUNTIME_DIR="${ONEOS_IOS27_RUNTIME_DIR:-$IOS27_BASE/ios27-runtime}"
-FPS_HZ="${ONEOS_IOS27_FPS:-60}"
+FPS_HZ="${ONEOS_IOS27_FPS:-120}"
 SESSION_MAX="${ONEOS_RETURN_MAX:-600}"
 MIN_BATT="${ONEOS_IOS27_MIN_BATTERY:-30}"
 MAX_TEMP_TENTHS="${ONEOS_IOS27_MAX_TEMP_TENTHS:-460}"
+TMPFS_FB_DIR="/tmp/ios27-fb"
+SIM_TMPFS_ENV="$IOS27_STAGE/sim-oneos-tmpfs.env"
 
 refuse() {
     printf 'IOS27 TAKEOVER REFUSED: %s\n' "$*" >&2
@@ -106,11 +108,33 @@ rm -f "$RETURN_REQ" "$GUEST_RETURN_REQ" "$RUN_DIR/display.stop" "$RUN_DIR/displa
 # Snapshot volatile host settings (restored in-place on return; zero persist.* touched)
 ORIG_SELINUX=$(getenforce 2>/dev/null || echo Enforcing)
 ORIG_CPUMAX=$(cat /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || echo "")
+ORIG_CPUMIN=$(cat /sys/devices/system/cpu/cpufreq_limit/cpufreq_min_limit 2>/dev/null || echo "")
+ORIG_P0_MAX=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || echo "")
+ORIG_P6_MAX=$(cat /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 2>/dev/null || echo "")
+ORIG_GPUMAX=$(cat /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || echo "")
+ORIG_GPUMIN=$(cat /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null || echo "")
 ORIG_IB=$(cat /sys/class/input_booster/enable_event 2>/dev/null || echo "")
 HAD_PERFSERVER=0
 [ "$(getprop init.svc.perfsdkserver 2>/dev/null)" = "running" ] && HAD_PERFSERVER=1
 HAD_ZYGOTE2=0
 [ -n "$(getprop init.svc.zygote_secondary 2>/dev/null)" ] && HAD_ZYGOTE2=1
+
+apply_perf_profile() {
+    mode="$1"
+    if [ "$mode" = "full" ]; then
+        [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ] && echo -1 > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
+        [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq ] && echo 3532800 > /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || true
+        [ -w /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq ] && echo 4473600 > /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 2>/dev/null || true
+        [ -w /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ] && echo 1200000000 > /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || true
+        [ -w /sys/class/kgsl/kgsl-3d0/devfreq/min_freq ] && echo 443000000 > /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null || true
+        [ -w /sys/class/input_booster/enable_event ] && echo 1 > /sys/class/input_booster/enable_event 2>/dev/null || true
+    elif [ "$mode" = "balanced" ]; then
+        # Thermal step-down >=44.0C: still ~2x faster than Samsung's 1.68 GHz throttle cap.
+        [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ] && echo 3072000 > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
+        [ -w /sys/class/kgsl/kgsl-3d0/devfreq/min_freq ] && echo 160000000 > /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null || true
+        [ -w /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ] && echo 900000000 > /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || true
+    fi
+}
 
 # Record softdog nodes held open by system_server BEFORE stopping it
 SOFTDOG_LIST="$RUN_DIR/softdog_nodes"
@@ -173,9 +197,26 @@ restore_oneui() {
     if [ -n "$ORIG_CPUMAX" ] && [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ]; then
         echo "$ORIG_CPUMAX" > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
     fi
+    if [ -n "$ORIG_CPUMIN" ] && [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_min_limit ]; then
+        echo "$ORIG_CPUMIN" > /sys/devices/system/cpu/cpufreq_limit/cpufreq_min_limit 2>/dev/null || true
+    fi
+    if [ -n "$ORIG_P0_MAX" ] && [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq ]; then
+        echo "$ORIG_P0_MAX" > /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || true
+    fi
+    if [ -n "$ORIG_P6_MAX" ] && [ -w /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq ]; then
+        echo "$ORIG_P6_MAX" > /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 2>/dev/null || true
+    fi
+    if [ -n "$ORIG_GPUMAX" ] && [ -w /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ]; then
+        echo "$ORIG_GPUMAX" > /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || true
+    fi
+    if [ -n "$ORIG_GPUMIN" ] && [ -w /sys/class/kgsl/kgsl-3d0/devfreq/min_freq ]; then
+        echo "$ORIG_GPUMIN" > /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null || true
+    fi
     if [ -n "$ORIG_IB" ] && [ -w /sys/class/input_booster/enable_event ]; then
         echo "$ORIG_IB" > /sys/class/input_booster/enable_event 2>/dev/null || true
     fi
+    rm -rf "$TMPFS_FB_DIR" 2>/dev/null || true
+    rm -f "$SIM_TMPFS_ENV" 2>/dev/null || true
     [ "$ORIG_SELINUX" = "Enforcing" ] && setenforce 1 2>/dev/null || true
     [ "$HAD_PERFSERVER" = 1 ] && setprop ctl.start perfsdkserver 2>/dev/null || true
     setprop ctl.start surfaceflinger 2>/dev/null || true
@@ -246,9 +287,32 @@ for wd in /dev/watchdog /dev/softdog; do
     [ -c "$wd" ] && { printf 'V' > "$wd"; } 2>/dev/null || true
 done
 
-# Unlock full Snapdragon 8 Elite CPU clocks & touch booster (volatile sysfs)
-[ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ] && echo -1 > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
-[ -w /sys/class/input_booster/enable_event ] && echo 1 > /sys/class/input_booster/enable_event 2>/dev/null || true
+# Unlock full Snapdragon 8 Elite CPU (4.47 GHz Prime / 3.53 GHz Perf) & Adreno 830 GPU (1.20 GHz)
+apply_perf_profile full
+
+# Stage tmpfs RAM framebuffer directory (eliminates F2FS flash writeback & 132 ms copy spikes!)
+rm -rf "$TMPFS_FB_DIR" 2>/dev/null || true
+mkdir -p "$TMPFS_FB_DIR"
+chown "$IOS27_UID:$IOS27_UID" "$TMPFS_FB_DIR" 2>/dev/null || true
+chmod 755 "$TMPFS_FB_DIR" 2>/dev/null || true
+RING_PATH="$DEVICE_DIR/data/framebuffer.ring"
+SIM_ENV_USE="$IOS27_STAGE/sim.env"
+BOOTSTRAP_USE="$IOS27_STAGE/bootstrap.plist"
+if [ -d "$TMPFS_FB_DIR" ] && [ -f "$IOS27_STAGE/sim.env" ] && [ -f "$IOS27_STAGE/bootstrap-tmpfs.plist" ]; then
+    grep -vE '^(SIMFB_RING|SIMFB_OUT|SIMFB_RING_IDLE_MS|SIMFB_HZ)=' "$IOS27_STAGE/sim.env" > "$SIM_TMPFS_ENV" 2>/dev/null || true
+    {
+        printf 'SIMFB_RING=/Volumes/SystemRoot%s/framebuffer.ring\n' "$TMPFS_FB_DIR"
+        printf 'SIMFB_OUT=/Volumes/SystemRoot/dev/null\n'
+        printf 'SIMFB_RING_IDLE_MS=0\n'
+        printf 'SIMFB_HZ=%s\n' "$FPS_HZ"
+    } >> "$SIM_TMPFS_ENV"
+    chown "$IOS27_UID:$IOS27_UID" "$SIM_TMPFS_ENV" 2>/dev/null || true
+    chmod 644 "$SIM_TMPFS_ENV" 2>/dev/null || true
+    RING_PATH="$TMPFS_FB_DIR/framebuffer.ring"
+    SIM_ENV_USE="$SIM_TMPFS_ENV"
+    BOOTSTRAP_USE="$IOS27_STAGE/bootstrap-tmpfs.plist"
+    log_msg "Using tmpfs RAM framebuffer ring ($RING_PATH, SIMFB_RING_IDLE_MS=0, ${FPS_HZ}Hz)"
+fi
 
 # Keep init from respawning One UI zygote during the iOS 27 session (isolated setsid session)
 setsid /system/bin/sh -c '
@@ -269,17 +333,19 @@ if ! pidof surfaceflinger >/dev/null 2>&1; then
     sleep 1
 fi
 
-# --- 5. START FULLSCREEN 60 FPS NEON HWC DISPLAY & UNPRIVILEGED iOS 27 GUEST ---
+# --- 5. START FULLSCREEN 120Hz FUTEX+NEON HWC DISPLAY & UNPRIVILEGED iOS 27 GUEST ---
 setsid /system/bin/sh -c '
     echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
     echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
-    exec env CLASSPATH="$1" ONEOS_IOS27_NEON_LIB="$2" app_process64 /system/bin \
+    renice -n -10 $$ 2>/dev/null || true
+    exec env CLASSPATH="$1" ONEOS_IOS27_NEON_LIB="$2" ONEOS_IOS27_RING_PATH="$7" app_process64 /system/bin \
         org.ios27.oneosdisplay.OneOSIos27Display \
-        "$3" "$4" "$5" "$6" "$2"
-' _ "$DISPLAY_DEX" "$NEON_LIB" "$DEVICE_DIR/data" "$RUN_DIR/display.stop" "$RUN_DIR/display.ready" "$FPS_HZ" \
+        "$3" "$4" "$5" "$6" "$2" "$7"
+' _ "$DISPLAY_DEX" "$NEON_LIB" "$DEVICE_DIR/data" "$RUN_DIR/display.stop" "$RUN_DIR/display.ready" "$FPS_HZ" "$RING_PATH" \
     </dev/null >"$RUN_DIR/display.log" 2>&1 &
 echo $! > "$RUN_DIR/display.pid"
-log_msg "Started OneOSIos27Display NEON HWC presenter (pid=$(cat "$RUN_DIR/display.pid"), ${FPS_HZ}Hz)"
+renice -n -10 "$(cat "$RUN_DIR/evdev.pid" 2>/dev/null)" 2>/dev/null || true
+log_msg "Started OneOSIos27Display FUTEX+NEON HWC presenter (pid=$(cat "$RUN_DIR/display.pid"), ${FPS_HZ}Hz, ring=$RING_PATH)"
 
 # Launch iOS 27 guest stack as org.ios27.host's unprivileged UID + AID_INET (3003) for Wi-Fi/DNS
 setsid "$SU_BIN" -M -g "$IOS27_UID" -G 3003 "$IOS27_UID" -s /system/bin/sh -c "
@@ -290,6 +356,8 @@ setsid "$SU_BIN" -M -g "$IOS27_UID" -G 3003 "$IOS27_UID" -s /system/bin/sh -c "
         ONEOS_IOS27_DARLING_DIR='$DARLING_DIR' \
         ONEOS_IOS27_DEVICE_DIR='$DEVICE_DIR' \
         ONEOS_IOS27_RUNTIME_DIR='$RUNTIME_DIR' \
+        ONEOS_IOS27_SIM_ENV='$SIM_ENV_USE' \
+        ONEOS_IOS27_BOOTSTRAP_PLIST='$BOOTSTRAP_USE' \
         ONEOS_IOS27_FPS='$FPS_HZ' \
         ONEOS_RETURN_MAX='$SESSION_MAX' \
         ONEOS_RETURN_KEYS=1 \
@@ -299,8 +367,10 @@ setsid "$SU_BIN" -M -g "$IOS27_UID" -G 3003 "$IOS27_UID" -s /system/bin/sh -c "
 echo $! > "$RUN_DIR/guest.pid"
 log_msg "Started unprivileged iOS 27 guest (uid=$IOS27_UID+inet pid=$(cat "$RUN_DIR/guest.pid"))"
 
-# --- 6. SUPERVISE UNTIL VOLUP+VOLDOWN 3S RETURN OR SESSION TIMEOUT ---
+# --- 6. SUPERVISE WITH LIVE THERMAL & PRIORITY GUARD ---
 elapsed=0
+reniced_guest=0
+perf_state="full"
 while [ "$elapsed" -lt "$SESSION_MAX" ]; do
     if [ -f "$RETURN_REQ" ]; then
         log_msg "Return requested via VolUp+VolDown ($RETURN_REQ)"
@@ -310,6 +380,39 @@ while [ "$elapsed" -lt "$SESSION_MAX" ]; do
     if [ -n "$gpid" ] && ! kill -0 "$gpid" 2>/dev/null; then
         log_msg "iOS 27 guest supervisor exited; returning cleanly to One UI"
         break
+    fi
+    # Boost critical rendering/IPC daemons once booted so background indexing never starves frames.
+    if [ "$reniced_guest" = 0 ] && [ "$elapsed" -ge 8 ]; then
+        for cname in mtlvk darlingserver; do
+            for cp in $(pidof "$cname" 2>/dev/null || true); do
+                renice -n -10 "$cp" 2>/dev/null || true
+            done
+        done
+        for mp in $(pidof mldr 2>/dev/null || true); do
+            [ -r "/proc/$mp/cmdline" ] || continue
+            cl=$(tr '\0' ' ' < "/proc/$mp/cmdline" 2>/dev/null || true)
+            case "$cl" in
+                *backboardd*|*SpringBoard.app/SpringBoard*) renice -n -10 "$mp" 2>/dev/null || true ;;
+            esac
+        done
+        reniced_guest=1
+    fi
+    # Thermal & anti-throttle guard every 5 seconds
+    if [ $((elapsed % 5)) -eq 0 ] && [ -r /sys/class/power_supply/battery/temp ]; then
+        cur_t=$(tr -dc '0-9-' < /sys/class/power_supply/battery/temp 2>/dev/null || echo 0)
+        if [ -n "$cur_t" ] && [ "$cur_t" -ge 475 ]; then
+            log_msg "Thermal safety guard (${cur_t} >= 47.5C): returning cleanly to One UI"
+            break
+        elif [ -n "$cur_t" ] && [ "$cur_t" -ge 440 ]; then
+            if [ "$perf_state" != "balanced" ]; then
+                apply_perf_profile balanced
+                perf_state="balanced"
+                log_msg "Thermal step-down (${cur_t} >= 44.0C): 3.07 GHz CPU / 900 MHz GPU"
+            fi
+        elif [ -n "$cur_t" ] && [ "$cur_t" -le 425 ]; then
+            apply_perf_profile full
+            perf_state="full"
+        fi
     fi
     sleep 1
     elapsed=$((elapsed + 1))
