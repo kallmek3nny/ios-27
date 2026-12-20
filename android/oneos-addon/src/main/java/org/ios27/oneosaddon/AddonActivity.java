@@ -346,7 +346,9 @@ public final class AddonActivity extends Activity {
 
     private static String execSu(String command) {
         try {
-            Process p = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
+            // -M (--mount-master) enters init's global mount namespace so Android's per-app
+            // /data/user/0 isolation does not hide /data/user/0/org.ios27.host from root.
+            Process p = new ProcessBuilder("su", "-M", "-c", command).redirectErrorStream(true).start();
             StringBuilder out = new StringBuilder();
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 for (String line; (line = br.readLine()) != null;) {

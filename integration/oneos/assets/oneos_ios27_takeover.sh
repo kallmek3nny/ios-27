@@ -152,7 +152,7 @@ restore_oneui() {
     ONEOS_IOS27_ROOT="$IOS27_STAGE" \
     ONEOS_IOS27_DARLING_DIR="$DARLING_DIR" \
     ONEOS_IOS27_DEVICE_DIR="$DEVICE_DIR" \
-        "$SU_BIN" "$IOS27_UID" -s /system/bin/sh -c "/system/bin/sh '$IOS27_STAGE/oneos_ios27_return.sh'" \
+        "$SU_BIN" -M "$IOS27_UID" -s /system/bin/sh -c "/system/bin/sh '$IOS27_STAGE/oneos_ios27_return.sh'" \
         </dev/null >>"$RUN_DIR/takeover.log" 2>&1 || true
 
     # 2. Remove fullscreen BLAST display layer & stop hardware input/keepers
@@ -265,7 +265,7 @@ echo $! > "$RUN_DIR/display.pid"
 log_msg "Started OneOSIos27Display NEON HWC presenter (pid=$(cat "$RUN_DIR/display.pid"), ${FPS_HZ}Hz)"
 
 # Launch iOS 27 guest stack as org.ios27.host's unprivileged UID (proven LAUNCHER_MODE_NONROOT)
-"$SU_BIN" "$IOS27_UID" -s /system/bin/sh -c "
+"$SU_BIN" -M "$IOS27_UID" -s /system/bin/sh -c "
     exec env \
         ONEOS_IOS27_EXEC_MODE=android-userspace \
         ONEOS_STAGE='$IOS27_STAGE' \
