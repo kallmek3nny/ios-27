@@ -139,6 +139,7 @@ if [ -x "$DARLING_BIN/android-simulator-dns" ]; then
     # inside a fully detached subshell so parent stdout/stderr pipes never hang on exit.
     (
         /system/bin/sh -c 'echo $$ > "$1"; exec sleep "$2"' _ "$PID_DIR/dns-keep.pid" "$((SESSION_MAX + 60))" | \
+            IOS27_DNS_SERVERS="${IOS27_DNS_SERVERS:-1.1.1.1,8.8.8.8}" \
             "$DARLING_BIN/android-simulator-dns" "$DNS_SOCK" >"$LOG_DIR/dns.log" 2>&1
     ) </dev/null >/dev/null 2>&1 &
     echo $! > "$PID_DIR/dns.pid"

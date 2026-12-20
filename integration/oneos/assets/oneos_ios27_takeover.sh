@@ -23,12 +23,13 @@ IOS27_STAGE="${ONEOS_IOS27_ROOT:-$IOS27_BASE/oneos-ios27-stage}"
 DARLING_DIR="${ONEOS_IOS27_DARLING_DIR:-$IOS27_BASE/darling}"
 DEVICE_DIR="${ONEOS_IOS27_DEVICE_DIR:-$IOS27_BASE/ios27-device-ui}"
 RUNTIME_DIR="${ONEOS_IOS27_RUNTIME_DIR:-$IOS27_BASE/ios27-runtime}"
-FPS_HZ="${ONEOS_IOS27_FPS:-120}"
+FPS_HZ="${ONEOS_IOS27_FPS:-60}"
 SESSION_MAX="${ONEOS_RETURN_MAX:-600}"
 MIN_BATT="${ONEOS_IOS27_MIN_BATTERY:-30}"
 MAX_TEMP_TENTHS="${ONEOS_IOS27_MAX_TEMP_TENTHS:-460}"
 TMPFS_FB_DIR="/tmp/ios27-fb"
 SIM_TMPFS_ENV="$IOS27_STAGE/sim-oneos-tmpfs.env"
+SF_PINNED_IDS=""
 
 refuse() {
     printf 'IOS27 TAKEOVER REFUSED: %s\n' "$*" >&2
@@ -126,7 +127,8 @@ apply_perf_profile() {
         [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq ] && echo 3532800 > /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || true
         [ -w /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq ] && echo 4473600 > /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 2>/dev/null || true
         [ -w /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ] && echo 1200000000 > /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || true
-        [ -w /sys/class/kgsl/kgsl-3d0/devfreq/min_freq ] && echo 443000000 > /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null || true
+        # Keep GPU min_freq dynamic (160 MHz) so Adreno 830 stays cool at idle and boosts cleanly to 1.20 GHz on load.
+        [ -w /sys/class/kgsl/kgsl-3d0/devfreq/min_freq ] && echo 160000000 > /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null || true
         [ -w /sys/class/input_booster/enable_event ] && echo 1 > /sys/class/input_booster/enable_event 2>/dev/null || true
     elif [ "$mode" = "balanced" ]; then
         # Thermal step-down >=44.0C: still ~2x faster than Samsung's 1.68 GHz throttle cap.
@@ -135,6 +137,97 @@ apply_perf_profile() {
         [ -w /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ] && echo 900000000 > /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || true
     fi
 }
+
+# Snapshot active Wi-Fi / cellular default route & DNS BEFORE stopping system_server
+# (mirrors OneOS guest_prepare.sh table 4242 + priority 14999 so web pages & UDP DNS stay online).
+NET_IFACE=""
+NET_GW4=""
+NET_SUB4=""
+NET_GW6=""
+IOS27_DNS_SERVERS=""
+snapshot_host_network() {
+    for tbl in wlan0 rmnet_data0 rmnet_data1 rmnet_data2; do
+        line=$(ip route show table "$tbl" 2>/dev/null | awk '$1=="default"{print; exit}')
+        if [ -n "$line" ]; then
+            NET_IFACE=$(printf '%s\n' "$line" | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+            NET_GW4=$(printf '%s\n' "$line" | awk '{for(i=1;i<NF;i++) if($i=="via"){print $(i+1); exit}}')
+            NET_SUB4=$(ip route show table "$tbl" 2>/dev/null | awk -v d="$NET_IFACE" '$1!="default" && $0 ~ ("dev " d) {print $1; exit}')
+            NET_GW6=$(ip -6 route show table "$tbl" 2>/dev/null | awk '$1=="default"{for(i=1;i<NF;i++) if($i=="via"){print $(i+1); exit}}')
+            break
+        fi
+    done
+    # Extract IPv4 DNS servers strictly from DnsAddresses: [...] (e.g. /68.105.28.11) + Cloudflare/Google fallback
+    dns_list=$(dumpsys connectivity 2>/dev/null | grep -oE 'DnsAddresses: \[[^]]*\]' | grep -oE '/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | sed 's|^/||' | awk '!seen[$0]++' | head -n 4 | tr '\n' ',' | sed 's/,$//')
+    if [ -n "$dns_list" ]; then
+        IOS27_DNS_SERVERS="${dns_list},1.1.1.1,8.8.8.8"
+    else
+        IOS27_DNS_SERVERS="1.1.1.1,8.8.8.8"
+    fi
+}
+
+enable_takeover_net() {
+    [ -n "$NET_IFACE" ] || return 0
+    ip route flush table 4242 2>/dev/null || true
+    [ -n "$NET_SUB4" ] && ip route replace "$NET_SUB4" dev "$NET_IFACE" table 4242 2>/dev/null || true
+    if [ -n "$NET_GW4" ]; then
+        ip route replace default via "$NET_GW4" dev "$NET_IFACE" table 4242 2>/dev/null || true
+    else
+        ip route replace default dev "$NET_IFACE" table 4242 2>/dev/null || true
+    fi
+    ip rule del priority 14999 2>/dev/null || true
+    ip rule add iif lo lookup 4242 priority 14999 2>/dev/null || true
+    if [ -n "$NET_GW6" ]; then
+        ip -6 route flush table 4242 2>/dev/null || true
+        ip -6 route replace default via "$NET_GW6" dev "$NET_IFACE" table 4242 2>/dev/null || true
+        ip -6 rule del priority 14999 2>/dev/null || true
+        ip -6 rule add iif lo lookup 4242 priority 14999 2>/dev/null || true
+    fi
+    log_msg "Takeover network armed: table 4242 via $NET_IFACE (gw4=${NET_GW4:-direct}, dns=$IOS27_DNS_SERVERS)"
+}
+
+teardown_takeover_net() {
+    ip rule del priority 14999 2>/dev/null || true
+    ip route flush table 4242 2>/dev/null || true
+    ip -6 rule del priority 14999 2>/dev/null || true
+    ip -6 route flush table 4242 2>/dev/null || true
+}
+
+# OneOS proven Samsung S25+ LTPO 24 Hz -> 120 Hz hardware VRR kick (SurfaceFlinger backdoor 1035).
+# One UI leaves the LTPO panel in 24 Hz idle when zygote stops; double-switching through an
+# alternate mode (60/80 Hz) back to the 120 Hz mode programs the composer hardware to real 120 Hz.
+kick_surfaceflinger_120hz() {
+    sf_dump=$(dumpsys SurfaceFlinger 2>/dev/null || true)
+    for id in $(dumpsys SurfaceFlinger --display-id 2>/dev/null | sed -n 's/^Display \([0-9][0-9]*\) (HWC display .*/\1/p'); do
+        sel=$(printf '%s\n' "$sf_dump" | awk -v d="$id" '$0 == "Display " d { f = 1; next } f && /^Display / { f = 0 }
+            f && /^ *activeMode=\{id=[0-9]+,/ { r = $0; sub(/.*resolution=/, "", r); sub(/,.*/, "", r); res = r }
+            f && /^ *\{id=[0-9]+, hwcId=/ { m = $0; sub(/^ *\{id=/, "", m); sub(/,.*/, "", m)
+                rr = $0; sub(/.*resolution=/, "", rr); sub(/,.*/, "", rr)
+                v = $0; if (!sub(/.*vsyncRate=/, "", v)) v = 0; k++; id_[k] = m; res_[k] = rr; hz[k] = int(v + 0.5) }
+            END { b = -1; bv = 0; bh = 0; o = -1; ov = 0
+                for (i = 1; i <= k; i++) if (res_[i] == res) { c = hz[i] > 120 ? 120 : hz[i]
+                    if (c > bv || (c == bv && hz[i] < bh)) { bv = c; bh = hz[i]; b = id_[i] } }
+                for (i = 1; i <= k; i++) if (res_[i] == res && id_[i] != b && hz[i] != bv && hz[i] >= 48 && hz[i] > ov) { ov = hz[i]; o = id_[i] }
+                if (b >= 0) print b, bv, o, ov }')
+        set -- $sel
+        [ $# = 4 ] || continue
+        if [ "$3" != -1 ]; then
+            timeout 4 service call SurfaceFlinger 1035 i32 "$3" i64 "$id" f "$4" f "$4" >/dev/null 2>&1 || true
+            sleep 0.35
+        fi
+        timeout 4 service call SurfaceFlinger 1035 i32 "$1" i64 "$id" f "$2" f "$2" >/dev/null 2>&1 || true
+        SF_PINNED_IDS="$SF_PINNED_IDS $id"
+        vrr_now=$(cat /sys/class/lcd/panel/vrr 2>/dev/null | tr '\n' ' ' || echo "?")
+        log_msg "SurfaceFlinger 120Hz kick: display $id mode $3(${4}Hz)->$1(${2}Hz), panel_vrr=${vrr_now}"
+    done
+}
+
+release_surfaceflinger_pin() {
+    for id in $SF_PINNED_IDS; do
+        timeout 3 service call SurfaceFlinger 1035 i32 999 i64 "$id" f 60 f 120 >/dev/null 2>&1 || true
+    done
+}
+
+snapshot_host_network
 
 # Record softdog nodes held open by system_server BEFORE stopping it
 SOFTDOG_LIST="$RUN_DIR/softdog_nodes"
@@ -193,7 +286,9 @@ restore_oneui() {
     kill_pf "$RUN_DIR/zygote_guard.pid" KILL
     kill_pf "$RUN_DIR/softdog.pid" KILL
 
-    # 3. Restore volatile host knobs & bring One UI back
+    # 3. Restore volatile host knobs, network rules, SurfaceFlinger pin & bring One UI back
+    teardown_takeover_net
+    release_surfaceflinger_pin
     if [ -n "$ORIG_CPUMAX" ] && [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ]; then
         echo "$ORIG_CPUMAX" > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
     fi
@@ -290,6 +385,16 @@ done
 # Unlock full Snapdragon 8 Elite CPU (4.47 GHz Prime / 3.53 GHz Perf) & Adreno 830 GPU (1.20 GHz)
 apply_perf_profile full
 
+# Arm volatile routing table 4242 + priority 14999 so Wi-Fi & UDP DNS stay online without system_server
+enable_takeover_net
+
+# Ensure host surfaceflinger is running and kick Samsung LTPO panel from 24 Hz -> real 120 Hz hardware VRR!
+if ! pidof surfaceflinger >/dev/null 2>&1; then
+    setprop ctl.start surfaceflinger 2>/dev/null || true
+    sleep 1
+fi
+kick_surfaceflinger_120hz
+
 # Stage tmpfs RAM framebuffer directory (eliminates F2FS flash writeback & 132 ms copy spikes!)
 rm -rf "$TMPFS_FB_DIR" 2>/dev/null || true
 mkdir -p "$TMPFS_FB_DIR"
@@ -314,26 +419,7 @@ if [ -d "$TMPFS_FB_DIR" ] && [ -f "$IOS27_STAGE/sim.env" ] && [ -f "$IOS27_STAGE
     log_msg "Using tmpfs RAM framebuffer ring ($RING_PATH, SIMFB_RING_IDLE_MS=0, ${FPS_HZ}Hz)"
 fi
 
-# Keep init from respawning One UI zygote during the iOS 27 session (isolated setsid session)
-setsid /system/bin/sh -c '
-    echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
-    while [ ! -f "$2" ]; do
-        case "$(getprop init.svc.zygote 2>/dev/null)" in running|restarting) setprop ctl.stop zygote 2>/dev/null || true ;; esac
-        if [ "$1" = 1 ]; then
-            case "$(getprop init.svc.zygote_secondary 2>/dev/null)" in running|restarting) setprop ctl.stop zygote_secondary 2>/dev/null || true ;; esac
-        fi
-        sleep 1
-    done
-' _ "$HAD_ZYGOTE2" "$RUN_DIR/workers.stop" </dev/null >/dev/null 2>&1 &
-echo $! > "$RUN_DIR/zygote_guard.pid"
-
-# Ensure host surfaceflinger is running for our fullscreen BLAST presenter
-if ! pidof surfaceflinger >/dev/null 2>&1; then
-    setprop ctl.start surfaceflinger 2>/dev/null || true
-    sleep 1
-fi
-
-# --- 5. START FULLSCREEN 120Hz FUTEX+NEON HWC DISPLAY & UNPRIVILEGED iOS 27 GUEST ---
+# --- 5. START FULLSCREEN 120Hz FUTEX+NEON HWC DISPLAY IMMEDIATELY (INSTANT ANIMATED BOOT SPLASH!) ---
 setsid /system/bin/sh -c '
     echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
     echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
@@ -347,6 +433,19 @@ echo $! > "$RUN_DIR/display.pid"
 renice -n -10 "$(cat "$RUN_DIR/evdev.pid" 2>/dev/null)" 2>/dev/null || true
 log_msg "Started OneOSIos27Display FUTEX+NEON HWC presenter (pid=$(cat "$RUN_DIR/display.pid"), ${FPS_HZ}Hz, ring=$RING_PATH)"
 
+# Keep init from respawning One UI zygote during the iOS 27 session (isolated setsid session)
+setsid /system/bin/sh -c '
+    echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+    while [ ! -f "$2" ]; do
+        case "$(getprop init.svc.zygote 2>/dev/null)" in running|restarting) setprop ctl.stop zygote 2>/dev/null || true ;; esac
+        if [ "$1" = 1 ]; then
+            case "$(getprop init.svc.zygote_secondary 2>/dev/null)" in running|restarting) setprop ctl.stop zygote_secondary 2>/dev/null || true ;; esac
+        fi
+        sleep 1
+    done
+' _ "$HAD_ZYGOTE2" "$RUN_DIR/workers.stop" </dev/null >/dev/null 2>&1 &
+echo $! > "$RUN_DIR/zygote_guard.pid"
+
 # Launch iOS 27 guest stack as org.ios27.host's unprivileged UID + AID_INET (3003) for Wi-Fi/DNS
 setsid "$SU_BIN" -M -g "$IOS27_UID" -G 3003 "$IOS27_UID" -s /system/bin/sh -c "
     exec env \
@@ -359,6 +458,7 @@ setsid "$SU_BIN" -M -g "$IOS27_UID" -G 3003 "$IOS27_UID" -s /system/bin/sh -c "
         ONEOS_IOS27_SIM_ENV='$SIM_ENV_USE' \
         ONEOS_IOS27_BOOTSTRAP_PLIST='$BOOTSTRAP_USE' \
         ONEOS_IOS27_FPS='$FPS_HZ' \
+        IOS27_DNS_SERVERS='$IOS27_DNS_SERVERS' \
         ONEOS_RETURN_MAX='$SESSION_MAX' \
         ONEOS_RETURN_KEYS=1 \
         ONEOS_RETURN_MODE=inplace \

@@ -311,10 +311,15 @@ static void vc_view_did_load(id self, SEL _cmd) {
     id url_row = make_stack(0, 8.0);
     g_url_field = msg0(msg0((id)objc_getClass("UITextField"), "alloc"), "init");
     vmsg1_b(g_url_field, "setTranslatesAutoresizingMaskIntoConstraints:", false);
-    vmsg1(g_url_field, "setBackgroundColor:", make_color(0.12, 0.15, 0.22, 1.0));
+    vmsg1(g_url_field, "setBackgroundColor:", make_color(0.16, 0.21, 0.30, 1.0));
     vmsg1(g_url_field, "setTextColor:", make_color(1, 1, 1, 1));
     vmsg1(g_url_field, "setFont:", make_font(15.0, 0.0));
-    vmsg1(g_url_field, "setPlaceholder:", nsstr("  Open any URL or web app (e.g. youtube.com)"));
+    id ph_attrs = msg2((id)objc_getClass("NSDictionary"), "dictionaryWithObject:forKey:",
+                       make_color(0.68, 0.76, 0.88, 1.0), nsstr("NSColor"));
+    id attr_ph = msg2(msg0((id)objc_getClass("NSAttributedString"), "alloc"),
+                      "initWithString:attributes:",
+                      nsstr("  Enter URL or search (e.g. youtube.com)"), ph_attrs);
+    vmsg1(g_url_field, "setAttributedPlaceholder:", attr_ph);
     vmsg1_i(g_url_field, "setAutocapitalizationType:", 0);
     vmsg1_i(g_url_field, "setAutocorrectionType:", 1);
     vmsg1_f(msg0(g_url_field, "layer"), "setCornerRadius:", 12.0);

@@ -52,6 +52,7 @@ public final class OneOSIos27Display {
     private static native long nativeOpenRing(String path);
     private static native void nativeCloseRing(long handle);
     private static native int nativeWaitFrame(long handle, int timeoutMs);
+    private static native int nativeDrawSplash(long handle, Surface surface, int width, int height, int tick);
     private static native int nativeBlitRing(long handle, Surface surface, int[] outDims);
 
     private static boolean tryLoadNeon(String explicitPath) {
@@ -342,10 +343,12 @@ public final class OneOSIos27Display {
         long framePeriodMs = Math.max(8L, 1000L / Math.max(1, targetFps));
         // Never call surface.lockHardwareCanvas() before nativeBlitRing()!
         // lockHardwareCanvas() binds NATIVE_WINDOW_API_EGL to the BLASTBufferQueue Surface,
-        // causing ANativeWindow_lock() (NATIVE_WINDOW_API_CPU) to fail with -EINVAL and
-        // forcing a fallback to slow Java Bitmap.setPixels. bgLayer already renders OLED black
-        // instantaneously while waiting for frame #1.
+        // causing ANativeWindow_lock() (NATIVE_WINDOW_API_CPU) to fail with -EINVAL.
+        // Instead, nativeDrawSplash() paints an animated boot spinner & progress bar via CPU
+        // ANativeWindow_lock() immediately (<50 ms) until iOS 27 publishes Frame #1.
         boolean splashDrawn = useNeon;
+        boolean gotFirstIosFrame = false;
+        int splashTick = 0;
         boolean readyMarked = false;
         boolean[] hwAllowed = new boolean[]{true};
         int dimCheckTick = 0;
@@ -360,9 +363,13 @@ public final class OneOSIos27Display {
             System.out.println("OneOSIos27Display: started neon=" + useNeon
                     + " ring=" + ringFile.getAbsolutePath()
                     + " panel=" + size[0] + "x" + size[1] + " targetHz=" + panelTargetHz);
-            if (useNeon && !readyMarked) {
-                writeReady(readyFile);
-                readyMarked = true;
+            if (useNeon && neonHandle != 0L) {
+                // Draw initial animated boot splash immediately so screen never sits dark/silent.
+                nativeDrawSplash(neonHandle, surface, size[0], size[1], splashTick++);
+                if (!readyMarked) {
+                    writeReady(readyFile);
+                    readyMarked = true;
+                }
             }
             while (!stopFile.exists()) {
                 long t0 = System.nanoTime();
@@ -384,6 +391,7 @@ public final class OneOSIos27Display {
                     if (nrc > 0) {
                         gotFrame = true;
                         postedNative = true;
+                        gotFirstIosFrame = true;
                         fpsWindowFrames++;
                         if (neonDims[0] > 0 && neonDims[1] > 0 && (bufW != neonDims[0] || bufH != neonDims[1])) {
                             bufW = neonDims[0];
@@ -398,6 +406,11 @@ public final class OneOSIos27Display {
                     } else if (nrc < 0) {
                         // Fall back cleanly to Java MappedByteBuffer path if ANativeWindow rejected geometry.
                         useNeon = false;
+                    } else if (!gotFirstIosFrame) {
+                        // Keep animated CPU-API boot spinner alive at ~30 FPS until iOS 27 Frame #1 lands.
+                        nativeDrawSplash(neonHandle, surface, size[0], size[1], splashTick++);
+                        Thread.sleep(33L);
+                        continue;
                     }
                 }
 

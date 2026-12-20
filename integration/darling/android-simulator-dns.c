@@ -1,5 +1,7 @@
 /* A/AAAA lookups for the simulator's libsystem_dnssd. The Android resolver
- * applies the host app's network selection and private DNS configuration.
+ * applies the host app's network selection and private DNS configuration, and
+ * falls back to direct RFC 1035 UDP DNS (IOS27_DNS_SERVERS / 1.1.1.1 / 8.8.8.8)
+ * when Android's system_server / dnsproxyd is paused in OneOS fullscreen mode.
  * Wire format: mDNSResponder/mDNSShared/dnssd_ipc.h (IPC version 1).
  */
 #define _GNU_SOURCE
@@ -12,6 +14,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -26,6 +29,7 @@ enum { NO_NAME = -65538, BAD_PARAM = -65540, UNSUPPORTED = -65544,
 enum { TYPE_A = 1, TYPE_AAAA = 28, HEADER_SIZE = 28, MAX_CLIENTS = 64 };
 static atomic_uint clients;
 static atomic_uint accepted, requests, lookups, successes;
+static atomic_uint udp_txid = 1;
 
 static uint32_t get32(const unsigned char *p) {
     uint32_t value;
@@ -36,6 +40,10 @@ static uint32_t get32(const unsigned char *p) {
 static void put32(unsigned char *p, uint32_t value) {
     value = htonl(value);
     memcpy(p, &value, sizeof(value));
+}
+
+static uint16_t get16(const unsigned char *p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
 }
 
 static int send_all(int fd, const unsigned char *p, size_t size) {
@@ -106,6 +114,142 @@ static int reply(int fd, const unsigned char *header, const char *host, uint32_t
     return send_all(fd, msg, size);
 }
 
+/* Direct RFC 1035 UDP DNS fallback used when Android's system_server / dnsproxyd is paused. */
+static size_t dns_skip_name(const unsigned char *pkt, size_t len, size_t off) {
+    int hops = 0;
+    while (off < len && hops++ < 64) {
+        unsigned char c = pkt[off];
+        if (c == 0) return off + 1;
+        if ((c & 0xc0) == 0xc0) return (off + 2 <= len) ? (off + 2) : len;
+        if (c > 63) return len;
+        off += (size_t)c + 1;
+    }
+    return len;
+}
+
+static int udp_query_server(const char *server_ip, const char *host, int qtype,
+                            unsigned char out_addrs[][16], int max_addrs, int *out_rcode) {
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(53);
+    if (inet_pton(AF_INET, server_ip, &sa.sin_addr) != 1) return -1;
+
+    unsigned char pkt[512];
+    memset(pkt, 0, sizeof(pkt));
+    uint16_t txid = (uint16_t)(atomic_fetch_add(&udp_txid, 1) ^ (unsigned)(uintptr_t)&pkt);
+    pkt[0] = (unsigned char)(txid >> 8);
+    pkt[1] = (unsigned char)(txid & 0xff);
+    pkt[2] = 0x01; /* RD=1 */
+    pkt[5] = 0x01; /* QDCOUNT=1 */
+    size_t off = 12;
+    const char *p = host;
+    while (*p) {
+        const char *dot = strchr(p, '.');
+        size_t lab = dot ? (size_t)(dot - p) : strlen(p);
+        if (lab == 0) { if (dot) { p = dot + 1; continue; } break; }
+        if (lab > 63 || off + 1 + lab + 5 > sizeof(pkt)) return -1;
+        pkt[off++] = (unsigned char)lab;
+        memcpy(pkt + off, p, lab);
+        off += lab;
+        p = dot ? (dot + 1) : (p + lab);
+    }
+    if (off + 5 > sizeof(pkt)) return -1;
+    pkt[off++] = 0;
+    pkt[off++] = (unsigned char)((qtype >> 8) & 0xff);
+    pkt[off++] = (unsigned char)(qtype & 0xff);
+    pkt[off++] = 0;
+    pkt[off++] = 1; /* IN */
+
+    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (s < 0) return -1;
+    if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) != 0 || send(s, pkt, off, 0) != (ssize_t)off) {
+        close(s);
+        return -1;
+    }
+    struct pollfd pfd = { .fd = s, .events = POLLIN };
+    int prc = poll(&pfd, 1, 1500);
+    if (prc <= 0 || !(pfd.revents & POLLIN)) {
+        close(s);
+        return -1;
+    }
+    unsigned char resp[1024];
+    ssize_t rlen = recv(s, resp, sizeof(resp), 0);
+    close(s);
+    if (rlen < 12) return -1;
+    if (get16(resp) != txid || (resp[2] & 0x80) == 0) return -1;
+
+    int rcode = resp[3] & 0x0f;
+    if (out_rcode) *out_rcode = rcode;
+    uint16_t qdcount = get16(resp + 4);
+    uint16_t ancount = get16(resp + 6);
+    size_t pos = 12;
+    for (uint16_t i = 0; i < qdcount && pos < (size_t)rlen; i++) {
+        pos = dns_skip_name(resp, (size_t)rlen, pos);
+        if (pos + 4 > (size_t)rlen) return 0;
+        pos += 4;
+    }
+    int found = 0;
+    size_t want_len = (qtype == TYPE_A) ? 4 : 16;
+    for (uint16_t i = 0; i < ancount && pos < (size_t)rlen && found < max_addrs; i++) {
+        pos = dns_skip_name(resp, (size_t)rlen, pos);
+        if (pos + 10 > (size_t)rlen) break;
+        uint16_t rtype = get16(resp + pos);
+        uint16_t rclass = get16(resp + pos + 2);
+        uint16_t rdlen = get16(resp + pos + 8);
+        pos += 10;
+        if (pos + rdlen > (size_t)rlen) break;
+        if (rclass == 1 && rtype == (uint16_t)qtype && rdlen == want_len) {
+            memcpy(out_addrs[found], resp + pos, want_len);
+            found++;
+        }
+        pos += rdlen;
+    }
+    return found;
+}
+
+static int udp_resolve_type(const char *host, int qtype, unsigned char out_addrs[][16],
+                            int max_addrs, int *out_rcode) {
+    /* Try literal IP first */
+    if (qtype == TYPE_A && inet_pton(AF_INET, host, out_addrs[0]) == 1) {
+        if (out_rcode) *out_rcode = 0;
+        return 1;
+    }
+    if (qtype == TYPE_AAAA && inet_pton(AF_INET6, host, out_addrs[0]) == 1) {
+        if (out_rcode) *out_rcode = 0;
+        return 1;
+    }
+    const char *env_servers = getenv("IOS27_DNS_SERVERS");
+    char buf[256];
+    const char *list[8];
+    int nlist = 0;
+    if (env_servers && *env_servers) {
+        snprintf(buf, sizeof(buf), "%s", env_servers);
+        char *save = NULL;
+        for (char *tok = strtok_r(buf, ", ;", &save); tok && nlist < 6; tok = strtok_r(NULL, ", ;", &save)) {
+            if (*tok) list[nlist++] = tok;
+        }
+    }
+    list[nlist++] = "1.1.1.1";
+    list[nlist++] = "8.8.8.8";
+
+    int best_rcode = -1;
+    for (int i = 0; i < nlist; i++) {
+        int rcode = -1;
+        int n = udp_query_server(list[i], host, qtype, out_addrs, max_addrs, &rcode);
+        if (n > 0) {
+            if (out_rcode) *out_rcode = 0;
+            return n;
+        }
+        if (n == 0 && rcode >= 0) {
+            best_rcode = rcode;
+            if (rcode == 3) break; /* NXDOMAIN authoritative */
+        }
+    }
+    if (out_rcode) *out_rcode = best_rcode;
+    return 0;
+}
+
 static int lookup(int fd, const unsigned char *header, const char *host, uint32_t iface, int protocols) {
     struct addrinfo hints = { .ai_socktype = SOCK_STREAM,
         .ai_family = protocols == 1 ? AF_INET : protocols == 2 ? AF_INET6 : AF_UNSPEC };
@@ -115,23 +259,49 @@ static int lookup(int fd, const unsigned char *header, const char *host, uint32_
     fprintf(stderr, "resolver family=%d rc=%d errno=%d (%s)\n", hints.ai_family, rc, errno, gai_strerror(rc));
 #endif
     atomic_fetch_add(&lookups, 1);
-    if (rc == 0) atomic_fetch_add(&successes, 1);
+    if (rc == 0) {
+        atomic_fetch_add(&successes, 1);
+        int result = 0;
+        for (int bit = 1; bit <= 2 && !result; bit <<= 1) {
+            if (!(protocols & bit)) continue;
+            int family = bit == 1 ? AF_INET : AF_INET6;
+            int type = bit == 1 ? TYPE_A : TYPE_AAAA;
+            const void *address = NULL;
+            for (const struct addrinfo *p = list; p; p = p->ai_next) {
+                if (p->ai_family != family) continue;
+                if (address && (result = reply(fd, header, host, iface, type, address, 0, 1))) break;
+                if (family == AF_INET) address = &((struct sockaddr_in *)p->ai_addr)->sin_addr;
+                else address = &((struct sockaddr_in6 *)p->ai_addr)->sin6_addr;
+            }
+            int error = address ? 0 : NO_RECORD;
+            if (!result) result = reply(fd, header, host, iface, type, address, error, bit == 1 && (protocols & 2));
+        }
+        freeaddrinfo(list);
+        return result;
+    }
+    if (list) freeaddrinfo(list);
+
+    /* Fallback: direct RFC 1035 UDP DNS (works in OneOS fullscreen mode while system_server is paused). */
+    int any_ok = 0;
     int result = 0;
     for (int bit = 1; bit <= 2 && !result; bit <<= 1) {
         if (!(protocols & bit)) continue;
-        int family = bit == 1 ? AF_INET : AF_INET6;
         int type = bit == 1 ? TYPE_A : TYPE_AAAA;
-        const void *address = NULL;
-        for (const struct addrinfo *p = list; p; p = p->ai_next) {
-            if (p->ai_family != family) continue;
-            if (address && (result = reply(fd, header, host, iface, type, address, 0, 1))) break;
-            if (family == AF_INET) address = &((struct sockaddr_in *)p->ai_addr)->sin_addr;
-            else address = &((struct sockaddr_in6 *)p->ai_addr)->sin6_addr;
+        unsigned char addrs[8][16];
+        int rcode = -1;
+        int count = udp_resolve_type(host, type, addrs, 8, &rcode);
+        if (count > 0) {
+            any_ok = 1;
+            for (int k = 0; k < count && !result; k++) {
+                int more = (k + 1 < count) || (bit == 1 && (protocols & 2));
+                result = reply(fd, header, host, iface, type, addrs[k], 0, more);
+            }
+        } else {
+            int error = (rcode == 3) ? NO_NAME : (rcode == 0) ? NO_RECORD : TIMEOUT;
+            result = reply(fd, header, host, iface, type, NULL, error, bit == 1 && (protocols & 2));
         }
-        int error = address ? 0 : rc == EAI_AGAIN ? TIMEOUT : rc == EAI_NONAME ? NO_NAME : NO_RECORD;
-        if (!result) result = reply(fd, header, host, iface, type, address, error, bit == 1 && (protocols & 2));
     }
-    if (list) freeaddrinfo(list);
+    if (any_ok) atomic_fetch_add(&successes, 1);
     return result;
 }
 

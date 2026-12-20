@@ -179,6 +179,104 @@ Java_org_ios27_oneosdisplay_OneOSIos27Display_nativeWaitFrame(
     return 0;
 }
 
+/* Draws a sleek OLED-black animated boot ring + sliding progress bar directly into
+ * ANativeWindow_Buffer using NATIVE_WINDOW_API_CPU (never lockHardwareCanvas / EGL),
+ * giving instant visual feedback (<50 ms) while keeping the NEON blit path intact.
+ */
+JNIEXPORT jint JNICALL
+Java_org_ios27_oneosdisplay_OneOSIos27Display_nativeDrawSplash(
+        JNIEnv *env, jclass cls, jlong handle, jobject jsurface, jint width, jint height, jint tick) {
+    (void)cls;
+    ring_ctx_t *ctx = (ring_ctx_t *)(intptr_t)handle;
+    if (!ctx || !jsurface || width < 64 || height < 64) return -1;
+
+    if (!ctx->win) {
+        ctx->win = ANativeWindow_fromSurface(env, jsurface);
+        if (!ctx->win) return -1;
+        apply_window_frame_rate(ctx->win, 120.0f);
+        ctx->win_fps = 120.0f;
+    }
+    ANativeWindow *win = ctx->win;
+    if (ctx->win_w != (uint32_t)width || ctx->win_h != (uint32_t)height) {
+        if (ANativeWindow_setBuffersGeometry(win, width, height, WINDOW_FORMAT_RGBA_8888) != 0) {
+            return -1;
+        }
+        apply_window_frame_rate(win, 120.0f);
+        ctx->win_w = (uint32_t)width;
+        ctx->win_h = (uint32_t)height;
+    }
+
+    ANativeWindow_Buffer buf;
+    if (ANativeWindow_lock(win, &buf, NULL) != 0) return -1;
+    if (!buf.bits || buf.width < width || buf.height < height) {
+        (void)ANativeWindow_unlockAndPost(win);
+        return -1;
+    }
+
+    /* Clear OLED pure black */
+    size_t row_bytes = (size_t)buf.stride * 4U;
+    memset(buf.bits, 0, row_bytes * (size_t)height);
+    uint32_t *px = (uint32_t *)buf.bits;
+    int cx = width / 2;
+    int cy = height / 2 - height / 18;
+    int r_outer = (width < height ? width : height) / 14;
+    if (r_outer < 24) r_outer = 24;
+    int r_inner = r_outer - (r_outer / 5 + 3);
+    int r_out2 = r_outer * r_outer;
+    int r_in2 = r_inner * r_inner;
+
+    /* 12-spoke glowing Apple-style spinner ring */
+    int active_spoke = (tick / 2) % 12;
+    int y0 = cy - r_outer - 2; if (y0 < 0) y0 = 0;
+    int y1 = cy + r_outer + 2; if (y1 >= height) y1 = height - 1;
+    int x0 = cx - r_outer - 2; if (x0 < 0) x0 = 0;
+    int x1 = cx + r_outer + 2; if (x1 >= width) x1 = width - 1;
+
+    for (int y = y0; y <= y1; y++) {
+        int dy = y - cy;
+        uint32_t *row = px + (size_t)y * (size_t)buf.stride;
+        for (int x = x0; x <= x1; x++) {
+            int dx = x - cx;
+            int d2 = dx * dx + dy * dy;
+            if (d2 >= r_in2 && d2 <= r_out2) {
+                /* Map (dx, dy) to 12 angular sectors without libm atan2 */
+                int sector = 0;
+                int ax = dx < 0 ? -dx : dx;
+                int ay = dy < 0 ? -dy : dy;
+                if (dx >= 0 && dy < 0) sector = (ay > ax * 2) ? 0 : (ax > ay * 2 ? 2 : 1);
+                else if (dx >= 0 && dy >= 0) sector = (ax > ay * 2) ? 3 : (ay > ax * 2 ? 5 : 4);
+                else if (dx < 0 && dy >= 0) sector = (ay > ax * 2) ? 6 : (ax > ay * 2 ? 8 : 7);
+                else sector = (ax > ay * 2) ? 9 : (ay > ax * 2 ? 11 : 10);
+                int age = (active_spoke - sector + 12) % 12;
+                uint32_t v = (age == 0) ? 255U : (age == 1) ? 210U : (age == 2) ? 165U :
+                             (age == 3) ? 125U : (age == 4) ? 92U : 56U;
+                row[x] = 0xFF000000U | (v << 16) | (v << 8) | v;
+            }
+        }
+    }
+
+    /* Smooth animated horizontal progress bar below the spinner */
+    int bar_w = width / 2;
+    int bar_h = 10;
+    int bar_x = (width - bar_w) / 2;
+    int bar_y = cy + r_outer + 56;
+    if (bar_y + bar_h < height) {
+        int seg_w = bar_w / 3;
+        int travel = bar_w - seg_w;
+        int phase = (tick * 6) % (travel * 2);
+        int seg_x = (phase <= travel) ? phase : (travel * 2 - phase);
+        for (int y = bar_y; y < bar_y + bar_h; y++) {
+            uint32_t *row = px + (size_t)y * (size_t)buf.stride;
+            for (int x = 0; x < bar_w; x++) {
+                bool lit = (x >= seg_x && x < seg_x + seg_w);
+                row[bar_x + x] = lit ? 0xFFF2F6FFU : 0xFF222834U;
+            }
+        }
+    }
+
+    return ANativeWindow_unlockAndPost(win) == 0 ? 1 : -1;
+}
+
 /* Returns:
  *   1 = new frame blitted & posted to Surface (outDims[0]=w, outDims[1]=h)
  *   0 = no new frame (or seqlock retry next tick)
