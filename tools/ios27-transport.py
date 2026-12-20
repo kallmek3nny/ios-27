@@ -769,6 +769,8 @@ try:
             environment['IOS_SIMULATOR_IOKITSIMD'] = '1'
         if fps_hz is not None and label == 'com.apple.backboardd':
             environment['SIMFB_HZ'] = str(int(fps_hz) if fps_hz.is_integer() else fps_hz)
+        if label == 'org.ios27.iosurfaced' and not trace and os.environ.get('IOS27_IOSURFACE_LOG') != '1':
+            environment.pop('X86SIM_IOSURFACE_LOG', None)
         if os.environ.get('IOS27_BACKBOARD_ENV') and label == 'com.apple.backboardd':
             for pair in os.environ['IOS27_BACKBOARD_ENV'].split(','):
                 if '=' in pair:

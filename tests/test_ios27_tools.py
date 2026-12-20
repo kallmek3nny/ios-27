@@ -333,6 +333,10 @@ class TestCtlModule(unittest.TestCase):
         self.assertIn('KERN_INVALID_POLICY', vt_patch)
         self.assertTrue((ROOT / 'integration/darling/tests/guest-videotoolbox.m').is_file())
         self.assertTrue((ROOT / 'integration/darling/tests/guest-frameworks-parity.m').is_file())
+        gpu_probe = (ROOT / 'integration/darling/tests/guest-gpu-ml-audio-parity.m').read_text(encoding='utf-8')
+        self.assertIn('DARWIN_GPU_ML_AUDIO_PARITY_OK', gpu_probe)
+        self.assertIn('VNClassifyImageRequest', gpu_probe)
+        self.assertIn('AudioQueueNewOutput', gpu_probe)
 
     def test_headless_full_enables_simaudio_hal_shim(self):
         ui_src = (ROOT / 'tools' / 'ios27-ui.py').read_text(encoding='utf-8')
@@ -340,6 +344,7 @@ class TestCtlModule(unittest.TestCase):
         self.assertNotIn('--audio requires the foreground Android preview', ui_src)
         self.assertNotIn('--audio requires the interactive preview', tr_src)
         self.assertIn('if preview:\n            audio_socket =', tr_src)
+        self.assertIn("environment.pop('X86SIM_IOSURFACE_LOG', None)", tr_src)
 
     def test_sync_phone_plist_defaults_merge(self):
         import plistlib
