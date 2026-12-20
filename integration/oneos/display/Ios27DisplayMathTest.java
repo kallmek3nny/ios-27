@@ -14,6 +14,8 @@ public final class Ios27DisplayMathTest {
         check(r.height() == 3120, "fills full S25+ height: " + r.height());
         check(r.width() == 1435, "preserves iOS 27 aspect ratio width: " + r.width());
         check(r.left == 2 && r.top == 0, "centered horizontally with 2px pillarbox");
+        float sc = Ios27DisplayMath.fitCenterScale(1440, 3120, 1206, 2622);
+        check(Math.abs(sc - (3120f / 2622f)) < 1e-4f, "HWC portrait scale: " + sc);
 
         // Landscape iOS frame (2622x1206) inside portrait panel (1440x3120): width-limited
         Ios27DisplayMath.RectI land = Ios27DisplayMath.fitCenter(1440, 3120, 2622, 1206);

@@ -33,7 +33,7 @@ public final class Ios27DisplayMath {
         if (displayW <= 0 || displayH <= 0 || frameW <= 0 || frameH <= 0) {
             throw new IllegalArgumentException("Non-positive display/frame dimensions");
         }
-        double scale = Math.min((double) displayW / frameW, (double) displayH / frameH);
+        double scale = fitCenterScale(displayW, displayH, frameW, frameH);
         int drawW = Math.max(1, (int) Math.round(frameW * scale));
         int drawH = Math.max(1, (int) Math.round(frameH * scale));
         if (drawW > displayW) drawW = displayW;
@@ -41,6 +41,14 @@ public final class Ios27DisplayMath {
         int left = (displayW - drawW) / 2;
         int top = (displayH - drawH) / 2;
         return new RectI(left, top, left + drawW, top + drawH);
+    }
+
+    /** Uniform Hardware Composer scale factor fitting {@code frameW x frameH} inside {@code displayW x displayH}. */
+    public static float fitCenterScale(int displayW, int displayH, int frameW, int frameH) {
+        if (displayW <= 0 || displayH <= 0 || frameW <= 0 || frameH <= 0) {
+            throw new IllegalArgumentException("Non-positive display/frame dimensions");
+        }
+        return (float) Math.min((double) displayW / frameW, (double) displayH / frameH);
     }
 
     public static boolean validFrame(int width, int height, int stride) {

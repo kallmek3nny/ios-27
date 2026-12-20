@@ -40,20 +40,42 @@ class SeamHook:
 
 SEAMS: tuple[SeamHook, ...] = (
     SeamHook(
-        name='oneos_switch.sh preflight ios27 guard',
+        name='oneos_switch.sh preflight ios27 guard (base stage)',
         rel_path='switcher/assets/oneos_switch.sh',
-        anchor='    [ ! -L "$STAGE/system.raw" ] && root_only "$STAGE/system.raw" || refuse "system.raw is a link, or not root\'s"',
+        anchor='[ -f "$STAGE/system.raw" ] || refuse "the guest image ($STAGE/system.raw) is not staged"',
         replacement=(
-            '    # ONEOS_IOS27_SEAM: iOS 27 guests stage Darling/Metal under $STAGE/ios27 instead of system.raw\n'
-            '    if [ -f "$STAGE/ios27/active" ] || [ "${ONEOS_GUEST_RUNTIME:-android}" = "ios27" ]; then\n'
-            '        [ -x "$STAGE/ios27/oneos_ios27_preflight.sh" ] || refuse "missing $STAGE/ios27/oneos_ios27_preflight.sh"\n'
-            '        /system/bin/sh "$STAGE/ios27/oneos_ios27_preflight.sh" || exit 2\n'
-            '    else\n'
-            '    [ ! -L "$STAGE/system.raw" ] && root_only "$STAGE/system.raw" || refuse "system.raw is a link, or not root\'s"'
+            '# ONEOS_IOS27_SEAM: iOS 27 guests stage Darling/Metal under $STAGE/ios27 instead of Android system.raw/guards.txt\n'
+            'if [ -f "$STAGE/ios27/active" ] || [ "${ONEOS_GUEST_RUNTIME:-android}" = "ios27" ]; then\n'
+            '    [ -x "$STAGE/ios27/oneos_ios27_preflight.sh" ] || refuse "missing $STAGE/ios27/oneos_ios27_preflight.sh"\n'
+            '    /system/bin/sh "$STAGE/ios27/oneos_ios27_preflight.sh" || exit 2\n'
+            '    GUARD_JARS=""\n'
+            'else\n'
+            '[ -f "$STAGE/system.raw" ] || refuse "the guest image ($STAGE/system.raw) is not staged"'
         ),
     ),
     SeamHook(
-        name='oneos_switch.sh preflight ios27 endif',
+        name='oneos_switch.sh preflight ios27 endif (base stage)',
+        rel_path='switcher/assets/oneos_switch.sh',
+        anchor='if [ "$APP" = 1 ]; then',
+        replacement=(
+            'fi # ONEOS_IOS27_SEAM_BASE_END\n'
+            'if [ "$APP" = 1 ]; then'
+        ),
+        marker='ONEOS_IOS27_SEAM_BASE_END',
+    ),
+    SeamHook(
+        name='oneos_switch.sh preflight ios27 guard (app files.sha256/system.raw.id)',
+        rel_path='switcher/assets/oneos_switch.sh',
+        anchor='    SUMS="$STAGE/files.sha256"',
+        replacement=(
+            '    # ONEOS_IOS27_SEAM_APP_GUARD: iOS 27 verifies its own $STAGE/ios27/manifest.sha256 in preflight\n'
+            '    if ! [ -f "$STAGE/ios27/active" ] && [ "${ONEOS_GUEST_RUNTIME:-android}" != "ios27" ]; then\n'
+            '    SUMS="$STAGE/files.sha256"'
+        ),
+        marker='ONEOS_IOS27_SEAM_APP_GUARD',
+    ),
+    SeamHook(
+        name='oneos_switch.sh preflight ios27 endif (app files.sha256/system.raw.id)',
         rel_path='switcher/assets/oneos_switch.sh',
         anchor='        refuse "system.raw changed since it was verified (system.raw.id $ID_STAT, now $(stat -c \'%d:%i:%s:%Y\' "$STAGE/system.raw" 2>/dev/null))"',
         replacement=(
@@ -61,6 +83,28 @@ SEAMS: tuple[SeamHook, ...] = (
             '    fi # ONEOS_IOS27_SEAM_PREFLIGHT_END'
         ),
         marker='ONEOS_IOS27_SEAM_PREFLIGHT_END',
+    ),
+    SeamHook(
+        name='oneos_switch.sh preflight ios27 skip Android bridges/guards',
+        rel_path='switcher/assets/oneos_switch.sh',
+        anchor='# The guarded framework jars (scripts/make-overlays.sh: storage, installd,',
+        replacement=(
+            '# ONEOS_IOS27_SEAM_BRIDGES_GUARD: iOS 27 uses isolated $STAGE/ios27 with zero Android /data bridges\n'
+            'if ! [ -f "$STAGE/ios27/active" ] && [ "${ONEOS_GUEST_RUNTIME:-android}" != "ios27" ]; then\n'
+            '# The guarded framework jars (scripts/make-overlays.sh: storage, installd,'
+        ),
+        marker='ONEOS_IOS27_SEAM_BRIDGES_GUARD',
+    ),
+    SeamHook(
+        name='oneos_switch.sh preflight ios27 endif (bridges block)',
+        rel_path='switcher/assets/oneos_switch.sh',
+        anchor='        refuse "/data/${pair%%:*} is still bridged from an earlier session; return to One UI (reboot) first"\ndone',
+        replacement=(
+            '        refuse "/data/${pair%%:*} is still bridged from an earlier session; return to One UI (reboot) first"\n'
+            'done\n'
+            'fi # ONEOS_IOS27_SEAM_BRIDGES_END'
+        ),
+        marker='ONEOS_IOS27_SEAM_BRIDGES_END',
     ),
     SeamHook(
         name='oneos_switch.sh [5/6] ios27 dispatch',
@@ -145,8 +189,11 @@ STANDALONE_FILES: tuple[tuple[Path, str], ...] = (
     (HERE / 'assets/oneos_ios27_preflight.sh', 'switcher/assets/ios27/oneos_ios27_preflight.sh'),
     (HERE / 'assets/oneos_ios27_switch.sh', 'switcher/assets/ios27/oneos_ios27_switch.sh'),
     (HERE / 'assets/oneos_ios27_return.sh', 'switcher/assets/ios27/oneos_ios27_return.sh'),
+    (HERE / 'assets/launch-guest.sh', 'switcher/assets/ios27/launch-guest.sh'),
     (HERE / 'native/ios27_evdev_map.h', 'switcher/native/ios27_evdev_map.h'),
     (HERE / 'native/ios27_evdev_hid.c', 'switcher/native/ios27_evdev_hid.c'),
+    (HERE / 'native/ios27_audio_proto.h', 'switcher/native/ios27_audio_proto.h'),
+    (HERE / 'native/ios27_aaudio_bridge.c', 'switcher/native/ios27_aaudio_bridge.c'),
     (HERE / 'display/Ios27DisplayMath.java', 'switcher/patches/Ios27DisplayMath.java'),
     (HERE / 'display/OneOSIos27Display.java', 'switcher/patches/OneOSIos27Display.java'),
     (HERE / 'kotlin/Ios27Runtime.kt', 'app-android/core/model/src/main/kotlin/com/fahadali/oneos/core/model/Ios27Runtime.kt'),

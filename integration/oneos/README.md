@@ -75,8 +75,11 @@ python integration/oneos/sync-oneos-adapter.py /path/to/OneOS --with-launcher --
 # Apply standalone ios27 assets + minimal seam hooks (backs up touched files first):
 python integration/oneos/sync-oneos-adapter.py /path/to/OneOS --with-launcher --apply
 
-# Cross-build OneOSIos27Display.dex + ARM64 ios27-evdev-hid:
+# Cross-build OneOSIos27Display.dex + ARM64 ios27-evdev-hid + ios27-aaudio-bridge:
 python integration/oneos/build-oneos-ios27-artifacts.py
+
+# Stage self-contained on-device OneOS runtime (84 LaunchDaemons + 6 LaunchAngels + manifest.sha256):
+python integration/oneos/stage-oneos-ios27.py --serial <SERIAL> --adb-userspace-stage
 ```
 
 ## Layout
@@ -84,10 +87,13 @@ python integration/oneos/build-oneos-ios27-artifacts.py
 | Path | Role |
 |---|---|
 | `assets/oneos_ios27_preflight.sh` | Safety & integrity preflight (return-key lock, data isolation, battery/temp floor, manifest verification) |
-| `assets/oneos_ios27_switch.sh` | Softdog feeder, host SurfaceFlinger live guard, `OneOSIos27Display.dex`, `mtlvk`, DNS, syslog, `ios27-evdev-hid`, and iOS 27 `launchd_sim` |
-| `assets/oneos_ios27_return.sh` | Clean idempotent teardown of display layer, softdog, HID, Darling, and Metal before OneOS resumes One UI in-place |
-| `display/OneOSIos27Display.java` + `Ios27DisplayMath.java` | Framework-independent SurfaceFlinger BLAST-layer 60 FPS fullscreen presenter (zero `system_server`/`zygote` dependency) |
+| `assets/oneos_ios27_switch.sh` | Softdog feeder, host SurfaceFlinger live guard, `OneOSIos27Display.dex`, `mtlvk`, DNS, syslog, `ios27-aaudio-bridge`, `ios27-evdev-hid`, and `launch-guest.sh` |
+| `assets/launch-guest.sh` | Standalone on-device POSIX `/system/bin/sh` Darling + `launchd_sim` launcher (zero PC/Python required on boot) |
+| `assets/oneos_ios27_return.sh` | Clean idempotent teardown of display layer, AAudio, softdog, HID, `mldr`/Darling workers, and Metal before OneOS resumes One UI in-place |
+| `display/OneOSIos27Display.java` + `Ios27DisplayMath.java` | Framework-independent SurfaceFlinger BLAST-layer 60 FPS fullscreen presenter with persistent `mmap` ring + Hardware Composer `setMatrix` scaling |
 | `native/ios27_evdev_map.h` + `ios27_evdev_hid.c` | ARM64 Linux `/dev/input/event*` Type-B multitouch + hardware key -> `simhid.sock` + 3s VolUp+VolDown escape translator |
+| `native/ios27_audio_proto.h` + `ios27_aaudio_bridge.c` | Zero-zygote ARM64 `libaaudio.so` low-latency audio server speaking the `simaudio` `"x86A"` PCM wire protocol |
 | `kotlin/Ios27Runtime.kt` | Standalone Kotlin model descriptor (`com.fahadali.oneos.core.model`) for OneOS app integration |
-| `build-oneos-ios27-artifacts.py` | Builds `OneOSIos27Display.dex` (`javac` + `d8`) and ARM64 `ios27-evdev-hid` (`NDK`) with SHA-256 manifest |
+| `build-oneos-ios27-artifacts.py` | Builds `OneOSIos27Display.dex`, ARM64 `ios27-evdev-hid`, and ARM64 `ios27-aaudio-bridge` with SHA-256 manifest |
+| `stage-oneos-ios27.py` | Pre-resolves Apple FeatureFlag LaunchDaemons/Angels + `bootstrap.plist` + `sim.env` + `manifest.sha256` for OneOS or safe ADB userspace testing |
 | `sync-oneos-adapter.py` | Upstream drift detector & idempotent adapter sync tool (verified against OneOS `1bb0fed`, 0.5.78) |

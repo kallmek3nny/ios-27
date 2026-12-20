@@ -4,7 +4,6 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Rect;
 import android.view.Surface;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
@@ -12,17 +11,23 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileWriter;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
+import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.attribute.BasicFileAttributes;
 
 /**
  * Framework-independent fullscreen SurfaceFlinger BLAST-layer presenter for
  * native iOS 27 inside OneOS (runs via app_process64 while One UI's zygote
  * and system_server are stopped; requires zero ActivityManager/WindowManager).
+ *
+ * Uses a persistent read-only mmap over framebuffer.ring (zero per-frame open/pread
+ * syscalls) and sizes the BLAST buffer to the native iOS frame dimensions while
+ * delegating fullscreen aspect-fit scaling to Hardware Composer (SurfaceControl
+ * setMatrix + setPosition) for zero-CPU scaling.
  *
  * Usage:
  *   CLASSPATH=/data/local/tmp/oneos/ios27/OneOSIos27Display.dex \
@@ -31,78 +36,117 @@ import java.nio.file.Files;
  */
 public final class OneOSIos27Display {
     private static final int METADATA_SIZE = 272;
-    private final ByteBuffer before = ByteBuffer.allocateDirect(METADATA_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-    private final ByteBuffer after = ByteBuffer.allocateDirect(METADATA_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-    private ByteBuffer pixels;
+    private FileInputStream mappedStream;
+    private FileChannel mappedChannel;
+    private MappedByteBuffer mappedRing;
+    private Object mappedFileKey;
+    private long mappedSize = -1;
     private int[] argb;
     private long lastSequence;
     private long lastProducer;
     private long lastFallbackMtime = -1;
     private int frameW, frameH;
+    private int ringCheckTick;
 
     private static Object call(Object o, String name, Class<?>[] types, Object... args) throws Exception {
         return o.getClass().getMethod(name, types).invoke(o, args);
     }
 
-    private static void readFully(FileChannel ch, ByteBuffer dst, long offset) throws IOException {
-        while (dst.hasRemaining()) {
-            int n = ch.read(dst, offset);
-            if (n <= 0) throw new IOException("Truncated ring");
-            offset += n;
+    private void closeMappedRing() {
+        mappedRing = null;
+        mappedFileKey = null;
+        mappedSize = -1;
+        if (mappedChannel != null) {
+            try { mappedChannel.close(); } catch (IOException ignored) { }
+            mappedChannel = null;
         }
-        dst.flip();
+        if (mappedStream != null) {
+            try { mappedStream.close(); } catch (IOException ignored) { }
+            mappedStream = null;
+        }
+    }
+
+    private boolean ensureMappedRing(File ringFile) throws IOException {
+        boolean needCheck = (mappedRing == null || (++ringCheckTick >= 30));
+        if (needCheck) {
+            ringCheckTick = 0;
+            BasicFileAttributes attrs = Files.readAttributes(ringFile.toPath(), BasicFileAttributes.class);
+            long sz = attrs.size();
+            Object key = attrs.fileKey();
+            if (mappedRing != null && sz == mappedSize &&
+                    ((key != null && key.equals(mappedFileKey)) || (key == null && mappedFileKey == null))) {
+                return true;
+            }
+            closeMappedRing();
+            if (sz < Ios27DisplayMath.RING_HEADER_SIZE) return false;
+            mappedStream = new FileInputStream(ringFile);
+            mappedChannel = mappedStream.getChannel();
+            mappedRing = mappedChannel.map(FileChannel.MapMode.READ_ONLY, 0, sz);
+            mappedRing.order(ByteOrder.LITTLE_ENDIAN);
+            mappedFileKey = key;
+            mappedSize = sz;
+        }
+        return mappedRing != null;
     }
 
     private boolean readRing(File ringFile) throws IOException {
-        try (FileInputStream in = new FileInputStream(ringFile); FileChannel ch = in.getChannel()) {
-            before.clear();
-            readFully(ch, before, 0);
-            int magic = before.getInt(0);
-            int version = before.getInt(4);
-            int nslots = before.getInt(8);
-            int slotBytes = before.getInt(12);
-            if (!Ios27DisplayMath.validRingHeader(magic, version, nslots, slotBytes, ch.size())) {
-                return false;
-            }
-            long seq = before.getLong(32);
-            int latest = before.getInt(40);
-            long producer = before.getLong(264);
-            if (seq == 0 || latest < 0 || latest >= Ios27DisplayMath.RING_SLOTS) return false;
-            int slotOff = 64 + latest * 32;
-            if (before.getLong(slotOff) != seq) return false;
-            if (seq == lastSequence && producer == lastProducer) return false;
-            int w = before.getInt(slotOff + 16);
-            int h = before.getInt(slotOff + 20);
-            int stride = before.getInt(slotOff + 24);
-            if (!Ios27DisplayMath.validFrame(w, h, stride)) return false;
-            int len = stride * h;
-            if (len > slotBytes) return false;
-            if (pixels == null || pixels.capacity() != len) {
-                pixels = ByteBuffer.allocateDirect(len).order(ByteOrder.LITTLE_ENDIAN);
-            }
-            pixels.clear();
-            readFully(ch, pixels, Ios27DisplayMath.RING_HEADER_SIZE + (long) latest * slotBytes);
-            after.clear();
-            readFully(ch, after, 0);
-            if (after.getLong(32) != seq || after.getInt(40) != latest || after.getLong(264) != producer) {
-                return false;
-            }
-            for (int o = 0; o < 32; o += 8) {
-                if (after.getLong(slotOff + o) != before.getLong(slotOff + o)) return false;
-            }
-            if (argb == null || argb.length != w * h) argb = new int[w * h];
-            IntBuffer words = pixels.asIntBuffer();
-            int strideWords = stride / 4;
+        if (!ensureMappedRing(ringFile)) return false;
+        MappedByteBuffer buf = mappedRing;
+        int magic = buf.getInt(0);
+        int version = buf.getInt(4);
+        int nslots = buf.getInt(8);
+        int slotBytes = buf.getInt(12);
+        if (!Ios27DisplayMath.validRingHeader(magic, version, nslots, slotBytes, mappedSize)) {
+            closeMappedRing();
+            return false;
+        }
+        long seq = buf.getLong(32);
+        int latest = buf.getInt(40);
+        long producer = buf.getLong(264);
+        if (seq == 0 || latest < 0 || latest >= Ios27DisplayMath.RING_SLOTS) return false;
+        int slotOff = 64 + latest * 32;
+        long slotSeq = buf.getLong(slotOff);
+        if (slotSeq != seq) return false;
+        if (seq == lastSequence && producer == lastProducer) return false;
+        int w = buf.getInt(slotOff + 16);
+        int h = buf.getInt(slotOff + 20);
+        int stride = buf.getInt(slotOff + 24);
+        if (!Ios27DisplayMath.validFrame(w, h, stride)) return false;
+        int len = stride * h;
+        if (len > slotBytes) return false;
+
+        long slotMeta0 = buf.getLong(slotOff);
+        long slotMeta1 = buf.getLong(slotOff + 8);
+        long slotMeta2 = buf.getLong(slotOff + 16);
+        long slotMeta3 = buf.getLong(slotOff + 24);
+
+        if (argb == null || argb.length != w * h) argb = new int[w * h];
+        int dataOff = Ios27DisplayMath.RING_HEADER_SIZE + latest * slotBytes;
+        IntBuffer words = ((MappedByteBuffer) buf.duplicate().order(ByteOrder.LITTLE_ENDIAN).position(dataOff).limit(dataOff + len))
+                .asIntBuffer();
+        int strideWords = stride / 4;
+        if (strideWords == w) {
+            words.get(argb, 0, w * h);
+        } else {
             for (int y = 0; y < h; y++) {
                 words.position(y * strideWords);
                 words.get(argb, y * w, w);
             }
-            frameW = w;
-            frameH = h;
-            lastSequence = seq;
-            lastProducer = producer;
-            return true;
         }
+
+        // Verify seqlock header & slot metadata stayed unchanged across the copy.
+        if (buf.getLong(32) != seq || buf.getInt(40) != latest || buf.getLong(264) != producer) {
+            return false;
+        }
+        if (buf.getLong(slotOff) != slotMeta0 || buf.getLong(slotOff + 8) != slotMeta1 ||
+                buf.getLong(slotOff + 16) != slotMeta2 || buf.getLong(slotOff + 24) != slotMeta3) {
+            return false;
+        }
+        frameW = w;
+        frameH = h;
+        lastSequence = seq;
+        lastProducer = producer;
+        return true;
     }
 
     private boolean readFallback(File bgraFile) throws IOException {
@@ -171,40 +215,83 @@ public final class OneOSIos27Display {
         tmp.renameTo(readyFile);
     }
 
+    private static Canvas lockFastCanvas(Surface surface, boolean[] hwAllowed) {
+        if (hwAllowed[0]) {
+            try {
+                return surface.lockHardwareCanvas();
+            } catch (Throwable ignored) {
+                hwAllowed[0] = false;
+            }
+        }
+        return surface.lockCanvas(null);
+    }
+
+    private void applyLayerTransform(Object tx, Class<?> sc, Object layer, int panelW, int panelH, int bufW, int bufH) {
+        try {
+            Ios27DisplayMath.RectI dst = Ios27DisplayMath.fitCenter(panelW, panelH, bufW, bufH);
+            float scale = Ios27DisplayMath.fitCenterScale(panelW, panelH, bufW, bufH);
+            call(tx, "setPosition", new Class<?>[]{sc, float.class, float.class}, layer, (float) dst.left, (float) dst.top);
+            call(tx, "setMatrix", new Class<?>[]{sc, float.class, float.class, float.class, float.class},
+                    layer, scale, 0f, 0f, scale);
+            call(tx, "apply", new Class<?>[]{});
+        } catch (Exception ignored) { }
+    }
+
     private void runLoop(File dataDir, File stopFile, File readyFile, int targetFps) throws Exception {
         Class<?> sc = Class.forName("android.view.SurfaceControl");
-        Object builder = Class.forName("android.view.SurfaceControl$Builder").getConstructor().newInstance();
+        Class<?> builderCls = Class.forName("android.view.SurfaceControl$Builder");
+
+        // Solid black OLED backdrop layer right behind the HWC-scaled iOS layer.
+        Object bgLayer = null;
+        try {
+            Object bgBuilder = builderCls.getConstructor().newInstance();
+            call(bgBuilder, "setName", new Class<?>[]{String.class}, "OneOS iOS 27 Backdrop");
+            call(bgBuilder, "setColorLayer", new Class<?>[]{});
+            bgLayer = call(bgBuilder, "build", new Class<?>[]{});
+        } catch (Exception ignored) { }
+
+        Object builder = builderCls.getConstructor().newInstance();
         call(builder, "setName", new Class<?>[]{String.class}, "OneOS iOS 27 Display");
         call(builder, "setBLASTLayer", new Class<?>[]{});
         Object layer = call(builder, "build", new Class<?>[]{});
 
         Object tx = Class.forName("android.view.SurfaceControl$Transaction").getConstructor().newInstance();
+        if (bgLayer != null) {
+            try {
+                call(tx, "setLayer", new Class<?>[]{sc, int.class}, bgLayer, 1_999_999_999);
+                call(tx, "setLayerStack", new Class<?>[]{sc, int.class}, bgLayer, 0);
+                call(tx, "setColor", new Class<?>[]{sc, float[].class}, bgLayer, new float[]{0f, 0f, 0f});
+                call(tx, "show", new Class<?>[]{sc}, bgLayer);
+            } catch (Exception ignored) { }
+        }
         call(tx, "setLayer", new Class<?>[]{sc, int.class}, layer, 2_000_000_000);
         call(tx, "setLayerStack", new Class<?>[]{sc, int.class}, layer, 0);
         call(tx, "show", new Class<?>[]{sc}, layer);
         call(tx, "apply", new Class<?>[]{});
 
         int[] size = panelDimensions();
+        int bufW = size[0], bufH = size[1];
         Class<?> blast = Class.forName("android.graphics.BLASTBufferQueue");
         Object queue;
         try {
             queue = blast.getConstructor(String.class, sc, int.class, int.class, int.class)
-                    .newInstance("OneOS iOS 27 Buffers", layer, size[0], size[1], 1);
+                    .newInstance("OneOS iOS 27 Buffers", layer, bufW, bufH, 1);
         } catch (NoSuchMethodException changed) {
             queue = blast.getConstructor(String.class, boolean.class)
                     .newInstance("OneOS iOS 27 Buffers", false);
             call(queue, "update", new Class<?>[]{sc, int.class, int.class, int.class},
-                    layer, size[0], size[1], 1);
+                    layer, bufW, bufH, 1);
         }
         Surface surface = (Surface) call(queue, "createSurface", new Class<?>[]{});
 
         File ringFile = new File(dataDir, "framebuffer.ring");
         File bgraFile = new File(dataDir, "framebuffer.bgra");
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        Paint paint = new Paint();
         Bitmap bitmap = null;
         long framePeriodMs = Math.max(8L, 1000L / Math.max(1, targetFps));
         boolean splashDrawn = false;
         boolean readyMarked = false;
+        boolean[] hwAllowed = new boolean[]{true};
         int dimCheckTick = 0;
 
         try {
@@ -216,8 +303,7 @@ public final class OneOSIos27Display {
                         int[] cur = panelDimensions();
                         if (cur[0] != size[0] || cur[1] != size[1]) {
                             size = cur;
-                            call(queue, "update", new Class<?>[]{sc, int.class, int.class, int.class},
-                                    layer, size[0], size[1], 1);
+                            applyLayerTransform(tx, sc, layer, size[0], size[1], bufW, bufH);
                         }
                     } catch (Exception ignored) { }
                 }
@@ -229,19 +315,27 @@ public final class OneOSIos27Display {
                     } else if (bgraFile.isFile()) {
                         gotFrame = readFallback(bgraFile);
                     }
-                } catch (IOException ignored) { }
+                } catch (IOException ignored) {
+                    closeMappedRing();
+                }
 
                 if (gotFrame) {
+                    if (bufW != frameW || bufH != frameH) {
+                        bufW = frameW;
+                        bufH = frameH;
+                        call(queue, "update", new Class<?>[]{sc, int.class, int.class, int.class},
+                                layer, bufW, bufH, 1);
+                        applyLayerTransform(tx, sc, layer, size[0], size[1], bufW, bufH);
+                    }
                     if (bitmap == null || bitmap.getWidth() != frameW || bitmap.getHeight() != frameH) {
                         if (bitmap != null) bitmap.recycle();
                         bitmap = Bitmap.createBitmap(frameW, frameH, Bitmap.Config.ARGB_8888);
                     }
                     bitmap.setPixels(argb, 0, frameW, 0, 0, frameW, frameH);
-                    Ios27DisplayMath.RectI dst = Ios27DisplayMath.fitCenter(size[0], size[1], frameW, frameH);
-                    Canvas canvas = surface.lockCanvas(null);
+                    Canvas canvas = lockFastCanvas(surface, hwAllowed);
                     try {
-                        canvas.drawColor(Color.BLACK);
-                        canvas.drawBitmap(bitmap, null, new Rect(dst.left, dst.top, dst.right, dst.bottom), paint);
+                        // 1:1 native blit; Hardware Composer scales to panel via SurfaceControl matrix.
+                        canvas.drawBitmap(bitmap, 0f, 0f, null);
                     } finally {
                         surface.unlockCanvasAndPost(canvas);
                     }
@@ -250,15 +344,15 @@ public final class OneOSIos27Display {
                         readyMarked = true;
                     }
                 } else if (!splashDrawn) {
-                    // Initial clean black frame with subtle Apple-like ring so the screen is immediately alive.
-                    Canvas canvas = surface.lockCanvas(null);
+                    Canvas canvas = lockFastCanvas(surface, hwAllowed);
                     try {
                         canvas.drawColor(Color.BLACK);
+                        paint.setAntiAlias(true);
                         paint.setStyle(Paint.Style.STROKE);
-                        paint.setStrokeWidth(Math.max(4f, size[0] * 0.008f));
+                        paint.setStrokeWidth(Math.max(4f, bufW * 0.008f));
                         paint.setColor(0xff3a3a3c);
-                        float r = Math.min(size[0], size[1]) * 0.055f;
-                        canvas.drawCircle(size[0] / 2f, size[1] / 2f, r, paint);
+                        float r = Math.min(bufW, bufH) * 0.055f;
+                        canvas.drawCircle(bufW / 2f, bufH / 2f, r, paint);
                         paint.setStyle(Paint.Style.FILL);
                     } finally {
                         surface.unlockCanvasAndPost(canvas);
@@ -271,13 +365,15 @@ public final class OneOSIos27Display {
                 }
 
                 long spentMs = (System.nanoTime() - t0) / 1_000_000L;
-                long sleepMs = gotFrame ? Math.max(2L, framePeriodMs - spentMs) : Math.max(framePeriodMs, 33L);
+                long sleepMs = gotFrame ? Math.max(1L, framePeriodMs - spentMs) : Math.max(framePeriodMs, 33L);
                 Thread.sleep(sleepMs);
             }
         } finally {
+            closeMappedRing();
             if (bitmap != null) bitmap.recycle();
             try {
                 call(tx, "remove", new Class<?>[]{sc}, layer);
+                if (bgLayer != null) call(tx, "remove", new Class<?>[]{sc}, bgLayer);
                 call(tx, "apply", new Class<?>[]{});
             } catch (Exception ignored) { }
             surface.release();
@@ -288,9 +384,9 @@ public final class OneOSIos27Display {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         if (args.length < 2) {
-            System.err.println("usage: OneOSIos27Display <dataDir> <stopFile> [readyFile] [fps]");
+            System.err.println("usage: OneOSIos27Display <ios27-data-dir> <stop-file> [ready-file] [fps]");
             System.exit(2);
         }
         File dataDir = new File(args[0]);
@@ -298,13 +394,9 @@ public final class OneOSIos27Display {
         File readyFile = (args.length >= 3 && !args[2].isEmpty()) ? new File(args[2]) : null;
         int fps = 60;
         if (args.length >= 4) {
-            try { fps = Integer.parseInt(args[3]); } catch (NumberFormatException ignored) { }
+            try { fps = Math.max(1, Math.min(120, Integer.parseInt(args[3]))); }
+            catch (NumberFormatException ignored) { }
         }
-        try {
-            new OneOSIos27Display().runLoop(dataDir, stopFile, readyFile, fps);
-        } catch (Throwable err) {
-            err.printStackTrace(System.err);
-            System.exit(1);
-        }
+        new OneOSIos27Display().runLoop(dataDir, stopFile, readyFile, fps);
     }
 }

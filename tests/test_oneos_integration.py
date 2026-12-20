@@ -46,11 +46,18 @@ def make_mock_oneos_repo(base: Path) -> None:
     )
     (assets / 'oneos_switch.sh').write_text(
         '#!/system/bin/sh\n'
+        '[ -f "$STAGE/system.raw" ] || refuse "the guest image ($STAGE/system.raw) is not staged"\n'
         'if [ "$APP" = 1 ]; then\n'
+        '    SUMS="$STAGE/files.sha256"\n'
         '    [ ! -L "$STAGE/system.raw" ] && root_only "$STAGE/system.raw" || refuse "system.raw is a link, or not root\'s"\n'
         '    [ "$(stat -c \'%d:%i:%s:%Y\' "$STAGE/system.raw" 2>/dev/null)" = "$ID_STAT" ] ||\n'
         '        refuse "system.raw changed since it was verified (system.raw.id $ID_STAT, now $(stat -c \'%d:%i:%s:%Y\' "$STAGE/system.raw" 2>/dev/null))"\n'
         'fi\n'
+        '# The guarded framework jars (scripts/make-overlays.sh: storage, installd,\n'
+        'for pair in $BRIDGES; do\n'
+        '    awk -v p="/data/${pair%%:*}" \'$5 == p\' /proc/self/mountinfo | grep -q . &&\n'
+        '        refuse "/data/${pair%%:*} is still bridged from an earlier session; return to One UI (reboot) first"\n'
+        'done\n'
         'echo "=== [5/6] $(date +%T) Executing Mount Hierarchy Preparation ==="\n'
         '/system/bin/sh "$STAGE/guest_prepare.sh"\n',
         encoding='utf-8',
@@ -160,7 +167,7 @@ class TestOneOsSyncAdapter(unittest.TestCase):
             self.assertTrue(any('anchor-missing' in line for line in report), report)
 
     def test_shell_scripts_use_lf_and_strict_safety_guards(self):
-        for name in ('oneos_ios27_preflight.sh', 'oneos_ios27_switch.sh', 'oneos_ios27_return.sh'):
+        for name in ('oneos_ios27_preflight.sh', 'oneos_ios27_switch.sh', 'oneos_ios27_return.sh', 'launch-guest.sh'):
             p = ONEOS_DIR / 'assets' / name
             raw = p.read_bytes()
             self.assertNotIn(b'\r\n', raw, f'{name} must use LF line endings for Android /system/bin/sh')
@@ -172,6 +179,30 @@ class TestOneOsSyncAdapter(unittest.TestCase):
         self.assertIn('start_softdog_feeder', sw)
         self.assertIn('ensure_host_surfaceflinger', sw)
         self.assertIn('OneOSIos27Display', sw)
+        self.assertIn('ios27-aaudio-bridge', sw)
+        lg = (ONEOS_DIR / 'assets/launch-guest.sh').read_text(encoding='utf-8')
+        self.assertIn('DSERVER_INIT="/usr/libexec/ios27-init-runner-v2"', lg)
+        self.assertIn('.init.pid', lg)
+        ret = (ONEOS_DIR / 'assets/oneos_ios27_return.sh').read_text(encoding='utf-8')
+        self.assertIn('ios27-aaudio-bridge', ret)
+        self.assertIn('readlink "$item/exe"', ret)
+
+    def test_stage_builder_feature_flag_resolution_omits_false_conditionals(self):
+        spec = importlib.util.spec_from_file_location('stage_oneos_ios27', ONEOS_DIR / 'stage-oneos-ios27.py')
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules['stage_oneos_ios27'] = mod
+        spec.loader.exec_module(mod)
+        plist = {
+            'MachServices': {
+                'com.apple.kept': True,
+                'com.apple.systemstatus': {'#IfFeatureFlagEnabled': 'SystemStatus/Legacy', '#Then': True},
+                'com.apple.enabled': {'#IfFeatureFlagEnabled': 'SpringBoard/NewUI', '#Then': True},
+            }
+        }
+        flags = {'SpringBoard': {'NewUI': {'Enabled': True}}}
+        resolved = mod.resolve_feature_flags(plist, flags)
+        self.assertEqual(resolved['MachServices'], {'com.apple.kept': True, 'com.apple.enabled': True})
+        self.assertNotIn('com.apple.systemstatus', resolved['MachServices'])
 
 
 if __name__ == '__main__':

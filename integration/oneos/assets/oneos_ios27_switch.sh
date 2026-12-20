@@ -117,7 +117,7 @@ XDG_CACHE_HOME="$DARLING_TMP/mtlvk-cache" \
 MTLVK_IDLE_EXIT=0 \
 MTLVK_VRAM_TARGETS=1 \
 LD_LIBRARY_PATH="$DARLING_LIB" \
-    "$MTLVK_BIN" "$MTLVK_SOCK" >"$LOG_DIR/mtlvk.log" 2>&1 &
+    "$MTLVK_BIN" "$MTLVK_SOCK" </dev/null >"$LOG_DIR/mtlvk.log" 2>&1 &
 echo $! > "$PID_DIR/mtlvk.pid"
 status_note "Started $(basename "$MTLVK_BIN") (pid=$!)"
 
@@ -129,21 +129,51 @@ while [ ! -S "$MTLVK_SOCK" ] && [ "$w" -lt 50 ]; do
 done
 [ -S "$MTLVK_SOCK" ] || { status_note "ERROR: mtlvk socket did not appear"; cleanup_and_return; exit 1; }
 
-# 2. Start optional DNS and syslog bridges if staged
+# 2. Start optional DNS, syslog, and low-latency AAudio bridges if staged
 if [ -x "$DARLING_BIN/android-simulator-dns" ]; then
     DNS_SOCK="$DARLING_TMP/dns-oneos.sock"
     rm -f "$DNS_SOCK"
-    "$DARLING_BIN/android-simulator-dns" "$DNS_SOCK" >"$LOG_DIR/dns.log" 2>&1 &
+    # android-simulator-dns exits on stdin EOF; hold stdin open via a tracked sleeper
+    # inside a fully detached subshell so parent stdout/stderr pipes never hang on exit.
+    (
+        /system/bin/sh -c 'echo $$ > "$1"; exec sleep "$2"' _ "$PID_DIR/dns-keep.pid" "$((SESSION_MAX + 60))" | \
+            "$DARLING_BIN/android-simulator-dns" "$DNS_SOCK" >"$LOG_DIR/dns.log" 2>&1
+    ) </dev/null >/dev/null 2>&1 &
     echo $! > "$PID_DIR/dns.pid"
-    status_note "Started android-simulator-dns (pid=$!)"
+    w=0
+    while [ ! -S "$DNS_SOCK" ] && [ "$w" -lt 25 ]; do
+        sleep 0.2
+        w=$((w + 1))
+    done
+    status_note "Started android-simulator-dns (pid=$(cat "$PID_DIR/dns.pid"), sock=$DNS_SOCK)"
 fi
 
 if [ -x "$DARLING_BIN/android-simulator-syslog" ]; then
     SYSLOG_SOCK="$DARLING_TMP/syslog-oneos.sock"
     rm -f "$SYSLOG_SOCK"
-    "$DARLING_BIN/android-simulator-syslog" "$SYSLOG_SOCK" >"$LOG_DIR/syslog.log" 2>&1 &
+    "$DARLING_BIN/android-simulator-syslog" "$SYSLOG_SOCK" </dev/null >"$LOG_DIR/syslog.log" 2>&1 &
     echo $! > "$PID_DIR/syslog.pid"
-    status_note "Started android-simulator-syslog (pid=$!)"
+    w=0
+    while [ ! -S "$SYSLOG_SOCK" ] && [ "$w" -lt 25 ]; do
+        sleep 0.2
+        w=$((w + 1))
+    done
+    status_note "Started android-simulator-syslog (pid=$(cat "$PID_DIR/syslog.pid"), sock=$SYSLOG_SOCK)"
+fi
+
+AUDIO_BRIDGE="$DARLING_BIN/ios27-aaudio-bridge"
+[ -x "$AUDIO_BRIDGE" ] || AUDIO_BRIDGE="$IOS27_ROOT/ios27-aaudio-bridge"
+if [ -x "$AUDIO_BRIDGE" ]; then
+    AUDIO_SOCK="$DARLING_TMP/audio-oneos.sock"
+    rm -f "$AUDIO_SOCK"
+    "$AUDIO_BRIDGE" --socket "$AUDIO_SOCK" </dev/null >"$LOG_DIR/aaudio.log" 2>&1 &
+    echo $! > "$PID_DIR/aaudio.pid"
+    w=0
+    while [ ! -S "$AUDIO_SOCK" ] && [ "$w" -lt 25 ]; do
+        sleep 0.2
+        w=$((w + 1))
+    done
+    status_note "Started ios27-aaudio-bridge (pid=$(cat "$PID_DIR/aaudio.pid"), sock=$AUDIO_SOCK)"
 fi
 
 # 3. Start fullscreen SurfaceFlinger BLAST presenter + hardware evdev HID bridge in container mode
@@ -160,8 +190,10 @@ if [ "$EXEC_MODE" = "oneos-container" ] && [ -f "$DISPLAY_DEX" ]; then
     status_note "Started OneOSIos27Display BLAST presenter (pid=$!, ${FPS_HZ}Hz)"
 fi
 
-if [ "$EXEC_MODE" = "oneos-container" ] && [ -x "$DARLING_BIN/ios27-evdev-hid" ]; then
-    "$DARLING_BIN/ios27-evdev-hid" \
+EVDEV_HID="$DARLING_BIN/ios27-evdev-hid"
+[ -x "$EVDEV_HID" ] || EVDEV_HID="$IOS27_ROOT/ios27-evdev-hid"
+if [ "$EXEC_MODE" = "oneos-container" ] && [ -x "$EVDEV_HID" ]; then
+    "$EVDEV_HID" \
         --simhid "$DEVICE_DIR/data/simhid.sock" \
         --return-file "$RETURN_REQ" >"$LOG_DIR/evdev-hid.log" 2>&1 &
     echo $! > "$PID_DIR/evdev-hid.pid"
@@ -169,12 +201,28 @@ if [ "$EXEC_MODE" = "oneos-container" ] && [ -x "$DARLING_BIN/ios27-evdev-hid" ]
 fi
 
 # 4. Launch Darling server & iOS 27 launchd_sim container
+rm -f "$DEVICE_DIR/data/framebuffer.ring" "$DEVICE_DIR/data/framebuffer.bgra" "$DEVICE_DIR/data/orientation" 2>/dev/null || true
 status_note "Launching darlingserver + iOS 27 SpringBoard (fps=${FPS_HZ}Hz, mode=$EXEC_MODE)"
-if [ -x "$IOS27_ROOT/launch-guest.sh" ]; then
+LAUNCH_GUEST="$IOS27_ROOT/launch-guest.sh"
+[ -x "$LAUNCH_GUEST" ] || LAUNCH_GUEST="$SCRIPT_DIR/launch-guest.sh"
+if [ -x "$LAUNCH_GUEST" ]; then
+    ONEOS_STAGE="$STAGE" \
+    ONEOS_IOS27_ROOT="$IOS27_ROOT" \
+    ONEOS_IOS27_LOG_DIR="$LOG_DIR" \
+    ONEOS_IOS27_PID_DIR="$PID_DIR" \
+    ONEOS_IOS27_DARLING_DIR="$DARLING_DIR" \
+    ONEOS_IOS27_DARLING_BIN="$DARLING_BIN" \
+    ONEOS_IOS27_TMP_DIR="$DARLING_TMP" \
+    ONEOS_IOS27_DEVICE_DIR="$DEVICE_DIR" \
+    ONEOS_IOS27_RUNTIME_DIR="${ONEOS_IOS27_RUNTIME_DIR:-$IOS27_ROOT/ios27-runtime}" \
+    ONEOS_RETURN_MAX="$SESSION_MAX" \
     SIMFB_HZ="$FPS_HZ" \
     ONEOS_MTLVK_SOCKET="$MTLVK_SOCK" \
+    ONEOS_DNS_SOCKET="${DNS_SOCK:-}" \
+    ONEOS_SYSLOG_SOCKET="${SYSLOG_SOCK:-}" \
+    ONEOS_AUDIO_SOCKET="${AUDIO_SOCK:-}" \
     LD_LIBRARY_PATH="$DARLING_LIB" \
-        /system/bin/sh "$IOS27_ROOT/launch-guest.sh" >"$LOG_DIR/guest.log" 2>&1 &
+        /system/bin/sh "$LAUNCH_GUEST" </dev/null >"$LOG_DIR/guest.log" 2>&1 &
     echo $! > "$PID_DIR/launchd.pid"
 fi
 
