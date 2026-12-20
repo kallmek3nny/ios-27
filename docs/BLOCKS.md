@@ -57,7 +57,7 @@ these percentages count tracked components touched by an active source PR or a r
 
 confirmed evidence is drawn only from merged main. the [live provenance snapshot](repo-status.json) records recent branches, which never count until merged and reviewed.
 
-main source: `08b79e2d609b`
+main source: `a20ab3a0a3d0`
 
 
 ## parsed branch diffs (provisional, not merged)
