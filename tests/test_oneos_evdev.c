@@ -95,6 +95,32 @@ int main(void) {
     ios27_evdev_check_chord_tick(&st, 9000);
     CHECK(st.return_requested, "VolUp+VolDown held 3000ms triggers OneOS return");
 
+    /* 4. 240 Hz touch-move coalescing (8ms cap) + final-position flush on release */
+    memset(&log, 0, sizeof(log));
+    ios27_evdev_init(&st, 0, 1000, 0, 2000, capture_emit, &log);
+    ios27_evdev_feed(&st, IOS27_EV_ABS, IOS27_ABS_MT_SLOT, 0, 1000);
+    ios27_evdev_feed(&st, IOS27_EV_ABS, IOS27_ABS_MT_TRACKING_ID, 7, 1000);
+    ios27_evdev_feed(&st, IOS27_EV_ABS, IOS27_ABS_MT_POSITION_X, 500, 1000);
+    ios27_evdev_feed(&st, IOS27_EV_ABS, IOS27_ABS_MT_POSITION_Y, 1000, 1000);
+    ios27_evdev_feed(&st, IOS27_EV_SYN, IOS27_SYN_REPORT, 0, 1000);
+    /* 4 ms later (< 8ms): coalesced, not emitted yet */
+    ios27_evdev_feed(&st, IOS27_EV_ABS, IOS27_ABS_MT_POSITION_Y, 900, 1004);
+    ios27_evdev_feed(&st, IOS27_EV_SYN, IOS27_SYN_REPORT, 0, 1004);
+    CHECK(log.count == 1, "4ms move coalesced");
+    /* 8 ms after down: emitted */
+    ios27_evdev_feed(&st, IOS27_EV_ABS, IOS27_ABS_MT_POSITION_Y, 800, 1008);
+    ios27_evdev_feed(&st, IOS27_EV_SYN, IOS27_SYN_REPORT, 0, 1008);
+    CHECK(log.count == 2, "8ms move emitted");
+    CHECK(strcmp(log.lines[1], "touch move 0.500000 0.400000 none\n") == 0, "coalesced move has latest y");
+    /* 3 ms later move coalesced, then immediate up flushes the latest position */
+    ios27_evdev_feed(&st, IOS27_EV_ABS, IOS27_ABS_MT_POSITION_Y, 600, 1011);
+    ios27_evdev_feed(&st, IOS27_EV_SYN, IOS27_SYN_REPORT, 0, 1011);
+    CHECK(log.count == 2, "3ms move coalesced before release");
+    ios27_evdev_feed(&st, IOS27_EV_ABS, IOS27_ABS_MT_TRACKING_ID, -1, 1012);
+    ios27_evdev_feed(&st, IOS27_EV_SYN, IOS27_SYN_REPORT, 0, 1012);
+    CHECK(log.count == 3, "touch up emitted immediately");
+    CHECK(strcmp(log.lines[2], "touch up 0.500000 0.300000 none\n") == 0, "touch up carries latest coalesced position");
+
     printf("test_oneos_evdev: %d assertions passed\n", checks);
     return 0;
 }

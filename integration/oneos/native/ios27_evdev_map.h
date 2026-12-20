@@ -29,6 +29,10 @@
 
 #define IOS27_MAX_SLOTS         10
 #define IOS27_RETURN_HOLD_MS    3000ULL
+/* Coalesce 240 Hz touchscreens to 120 Hz (8 ms) so backboardd/darlingserver are not
+ * flooded with 4x redundant touch-move Mach IPCs during drags; down/up stay instant. */
+#define IOS27_MOVE_MIN_MS       8ULL
+#define IOS27_MOVE_EPSILON      0.0004f
 
 typedef void (*ios27_simhid_emit_fn)(void *ctx, const char *line);
 
@@ -51,6 +55,10 @@ typedef struct {
     float wire_x1, wire_y1;
     float wire_x2, wire_y2;
     const char *wire_edge;
+    uint64_t last_move_ms;
+    bool pending_move;
+    float pend_x1, pend_y1;
+    float pend_x2, pend_y2;
 
     /* Hardware key chord state (VolUp + VolDown held >= 3000 ms -> OneOS return) */
     bool vol_up_down;
@@ -112,7 +120,11 @@ static inline void ios27_evdev_check_chord_tick(ios27_evdev_state_t *st, uint64_
     }
 }
 
-static inline void ios27_evdev_flush_touch(ios27_evdev_state_t *st) {
+static inline float ios27_evdev_absf(float v) {
+    return v < 0.0f ? -v : v;
+}
+
+static inline void ios27_evdev_flush_touch(ios27_evdev_state_t *st, uint64_t now_ms) {
     int active_idx[2] = { -1, -1 };
     int count = 0;
     for (int i = 0; i < IOS27_MAX_SLOTS && count < 2; i++) {
@@ -124,6 +136,13 @@ static inline void ios27_evdev_flush_touch(ios27_evdev_state_t *st) {
     char line[128];
     if (count == 0) {
         if (st->wire_pressed) {
+            if (st->pending_move) {
+                st->wire_x1 = st->pend_x1;
+                st->wire_y1 = st->pend_y1;
+                st->wire_x2 = st->pend_x2;
+                st->wire_y2 = st->pend_y2;
+                st->pending_move = false;
+            }
             if (st->wire_paired) {
                 snprintf(line, sizeof(line), "touch2 up %.6f %.6f %.6f %.6f\n",
                          st->wire_x1, st->wire_y1, st->wire_x2, st->wire_y2);
@@ -143,6 +162,13 @@ static inline void ios27_evdev_flush_touch(ios27_evdev_state_t *st) {
         float y1 = ios27_evdev_norm(st->slots[active_idx[0]].raw_y, st->min_y, st->max_y);
         if (st->wire_pressed && st->wire_paired) {
             /* End 2-finger pinch cleanly; do not synthesize a stray tap from the remaining finger. */
+            if (st->pending_move) {
+                st->wire_x1 = st->pend_x1;
+                st->wire_y1 = st->pend_y1;
+                st->wire_x2 = st->pend_x2;
+                st->wire_y2 = st->pend_y2;
+                st->pending_move = false;
+            }
             snprintf(line, sizeof(line), "touch2 up %.6f %.6f %.6f %.6f\n",
                      st->wire_x1, st->wire_y1, st->wire_x2, st->wire_y2);
             ios27_evdev_emit_line(st, line);
@@ -156,11 +182,23 @@ static inline void ios27_evdev_flush_touch(ios27_evdev_state_t *st) {
             st->wire_paired = false;
             st->wire_x1 = x1;
             st->wire_y1 = y1;
+            st->last_move_ms = now_ms;
+            st->pending_move = false;
             snprintf(line, sizeof(line), "touch down %.6f %.6f %s\n", x1, y1, st->wire_edge);
             ios27_evdev_emit_line(st, line);
         } else {
+            float delta = ios27_evdev_absf(x1 - st->wire_x1) + ios27_evdev_absf(y1 - st->wire_y1);
+            if (delta < IOS27_MOVE_EPSILON) return;
+            if (now_ms >= st->last_move_ms && (now_ms - st->last_move_ms) < IOS27_MOVE_MIN_MS) {
+                st->pend_x1 = x1;
+                st->pend_y1 = y1;
+                st->pending_move = true;
+                return;
+            }
             st->wire_x1 = x1;
             st->wire_y1 = y1;
+            st->last_move_ms = now_ms;
+            st->pending_move = false;
             snprintf(line, sizeof(line), "touch move %.6f %.6f %s\n", x1, y1, st->wire_edge);
             ios27_evdev_emit_line(st, line);
         }
@@ -178,17 +216,34 @@ static inline void ios27_evdev_flush_touch(ios27_evdev_state_t *st) {
                  st->wire_x1, st->wire_y1, st->wire_edge);
         ios27_evdev_emit_line(st, line);
         st->wire_pressed = false;
+        st->pending_move = false;
     }
-    st->wire_x1 = x1; st->wire_y1 = y1;
-    st->wire_x2 = x2; st->wire_y2 = y2;
     if (!st->wire_pressed) {
+        st->wire_x1 = x1; st->wire_y1 = y1;
+        st->wire_x2 = x2; st->wire_y2 = y2;
         st->wire_pressed = true;
         st->wire_paired = true;
+        st->last_move_ms = now_ms;
+        st->pending_move = false;
         snprintf(line, sizeof(line), "touch2 down %.6f %.6f %.6f %.6f\n", x1, y1, x2, y2);
+        ios27_evdev_emit_line(st, line);
     } else {
+        float delta = ios27_evdev_absf(x1 - st->wire_x1) + ios27_evdev_absf(y1 - st->wire_y1)
+                    + ios27_evdev_absf(x2 - st->wire_x2) + ios27_evdev_absf(y2 - st->wire_y2);
+        if (delta < IOS27_MOVE_EPSILON) return;
+        if (now_ms >= st->last_move_ms && (now_ms - st->last_move_ms) < IOS27_MOVE_MIN_MS) {
+            st->pend_x1 = x1; st->pend_y1 = y1;
+            st->pend_x2 = x2; st->pend_y2 = y2;
+            st->pending_move = true;
+            return;
+        }
+        st->wire_x1 = x1; st->wire_y1 = y1;
+        st->wire_x2 = x2; st->wire_y2 = y2;
+        st->last_move_ms = now_ms;
+        st->pending_move = false;
         snprintf(line, sizeof(line), "touch2 move %.6f %.6f %.6f %.6f\n", x1, y1, x2, y2);
+        ios27_evdev_emit_line(st, line);
     }
-    ios27_evdev_emit_line(st, line);
 }
 
 static inline void ios27_evdev_feed(ios27_evdev_state_t *st,
@@ -223,7 +278,7 @@ static inline void ios27_evdev_feed(ios27_evdev_state_t *st,
             ios27_evdev_emit_line(st, down ? "button side down\n" : "button side up\n");
         }
     } else if (type == IOS27_EV_SYN && code == IOS27_SYN_REPORT) {
-        ios27_evdev_flush_touch(st);
+        ios27_evdev_flush_touch(st, now_ms);
         ios27_evdev_check_chord_tick(st, now_ms);
     }
 }

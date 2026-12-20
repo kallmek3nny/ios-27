@@ -111,7 +111,9 @@ ORIG_SELINUX=$(getenforce 2>/dev/null || echo Enforcing)
 ORIG_CPUMAX=$(cat /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || echo "")
 ORIG_CPUMIN=$(cat /sys/devices/system/cpu/cpufreq_limit/cpufreq_min_limit 2>/dev/null || echo "")
 ORIG_P0_MAX=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || echo "")
+ORIG_P0_MIN=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 2>/dev/null || echo "")
 ORIG_P6_MAX=$(cat /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 2>/dev/null || echo "")
+ORIG_P6_MIN=$(cat /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq 2>/dev/null || echo "")
 ORIG_GPUMAX=$(cat /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || echo "")
 ORIG_GPUMIN=$(cat /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null || echo "")
 ORIG_IB=$(cat /sys/class/input_booster/enable_event 2>/dev/null || echo "")
@@ -126,12 +128,17 @@ apply_perf_profile() {
         [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ] && echo -1 > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
         [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq ] && echo 3532800 > /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || true
         [ -w /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq ] && echo 4473600 > /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 2>/dev/null || true
+        # Raise CPU min_freq floor while One UI TouchBoost/PowerHAL is paused so WALT never idles down to 384 MHz mid-swipe.
+        [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq ] && echo 1555200 > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 2>/dev/null || true
+        [ -w /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq ] && echo 1804800 > /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq 2>/dev/null || true
         [ -w /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ] && echo 1200000000 > /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || true
         # Keep GPU min_freq dynamic (160 MHz) so Adreno 830 stays cool at idle and boosts cleanly to 1.20 GHz on load.
         [ -w /sys/class/kgsl/kgsl-3d0/devfreq/min_freq ] && echo 160000000 > /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null || true
         [ -w /sys/class/input_booster/enable_event ] && echo 1 > /sys/class/input_booster/enable_event 2>/dev/null || true
     elif [ "$mode" = "balanced" ]; then
-        # Thermal step-down >=44.0C: still ~2x faster than Samsung's 1.68 GHz throttle cap.
+        # Thermal step-down >=44.0C: restore idle min_freq while keeping 3.07 GHz burst (~2x faster than Samsung's 1.68 GHz cap).
+        [ -n "$ORIG_P0_MIN" ] && [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq ] && echo "$ORIG_P0_MIN" > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 2>/dev/null || true
+        [ -n "$ORIG_P6_MIN" ] && [ -w /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq ] && echo "$ORIG_P6_MIN" > /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq 2>/dev/null || true
         [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ] && echo 3072000 > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
         [ -w /sys/class/kgsl/kgsl-3d0/devfreq/min_freq ] && echo 160000000 > /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null || true
         [ -w /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ] && echo 900000000 > /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || true
@@ -196,29 +203,35 @@ teardown_takeover_net() {
 # One UI leaves the LTPO panel in 24 Hz idle when zygote stops; double-switching through an
 # alternate mode (60/80 Hz) back to the 120 Hz mode programs the composer hardware to real 120 Hz.
 kick_surfaceflinger_120hz() {
-    sf_dump=$(dumpsys SurfaceFlinger 2>/dev/null || true)
-    for id in $(dumpsys SurfaceFlinger --display-id 2>/dev/null | sed -n 's/^Display \([0-9][0-9]*\) (HWC display .*/\1/p'); do
-        sel=$(printf '%s\n' "$sf_dump" | awk -v d="$id" '$0 == "Display " d { f = 1; next } f && /^Display / { f = 0 }
-            f && /^ *activeMode=\{id=[0-9]+,/ { r = $0; sub(/.*resolution=/, "", r); sub(/,.*/, "", r); res = r }
-            f && /^ *\{id=[0-9]+, hwcId=/ { m = $0; sub(/^ *\{id=/, "", m); sub(/,.*/, "", m)
-                rr = $0; sub(/.*resolution=/, "", rr); sub(/,.*/, "", rr)
+    sf_dump=$(dumpsys SurfaceFlinger --displays 2>/dev/null || true)
+    [ -n "$sf_dump" ] || sf_dump=$(dumpsys SurfaceFlinger 2>/dev/null || true)
+    ids=$(dumpsys SurfaceFlinger --display-id 2>/dev/null | sed -n 's/^Display \([0-9][0-9]*\).*/\1/p')
+    [ -n "$ids" ] || ids=$(printf '%s\n' "$sf_dump" | sed -n 's/^Display \([0-9][0-9]*\).*/\1/p' | awk '!seen[$0]++')
+    kicked=0
+    for id in $ids; do
+        sel=$(printf '%s\n' "$sf_dump" | awk -v d="$id" '($0 == "Display " d || index($0, "Display " d " ") == 1) { f = 1; next } f && /^Display / { f = 0 }
+            f && /activeMode=\{/ { if (match($0, /[0-9]+x[0-9]+/)) res = substr($0, RSTART, RLENGTH) }
+            f && /^ *\{id=[0-9]+,/ { m = $0; sub(/^ *\{id=/, "", m); sub(/,.*/, "", m)
+                rr = ""; if (match($0, /[0-9]+x[0-9]+/)) rr = substr($0, RSTART, RLENGTH)
                 v = $0; if (!sub(/.*vsyncRate=/, "", v)) v = 0; k++; id_[k] = m; res_[k] = rr; hz[k] = int(v + 0.5) }
             END { b = -1; bv = 0; bh = 0; o = -1; ov = 0
-                for (i = 1; i <= k; i++) if (res_[i] == res) { c = hz[i] > 120 ? 120 : hz[i]
+                for (i = 1; i <= k; i++) if (res == "" || res_[i] == res) { c = hz[i] > 120 ? 120 : hz[i]
                     if (c > bv || (c == bv && hz[i] < bh)) { bv = c; bh = hz[i]; b = id_[i] } }
-                for (i = 1; i <= k; i++) if (res_[i] == res && id_[i] != b && hz[i] != bv && hz[i] >= 48 && hz[i] > ov) { ov = hz[i]; o = id_[i] }
+                for (i = 1; i <= k; i++) if ((res == "" || res_[i] == res) && id_[i] != b && hz[i] != bv && hz[i] >= 48 && hz[i] > ov) { ov = hz[i]; o = id_[i] }
                 if (b >= 0) print b, bv, o, ov }')
         set -- $sel
-        [ $# = 4 ] || continue
+        [ $# = 4 ] || { log_msg "SurfaceFlinger 120Hz kick: no matching mode for display $id"; continue; }
         if [ "$3" != -1 ]; then
             timeout 4 service call SurfaceFlinger 1035 i32 "$3" i64 "$id" f "$4" f "$4" >/dev/null 2>&1 || true
             sleep 0.35
         fi
         timeout 4 service call SurfaceFlinger 1035 i32 "$1" i64 "$id" f "$2" f "$2" >/dev/null 2>&1 || true
         SF_PINNED_IDS="$SF_PINNED_IDS $id"
+        kicked=1
         vrr_now=$(cat /sys/class/lcd/panel/vrr 2>/dev/null | tr '\n' ' ' || echo "?")
         log_msg "SurfaceFlinger 120Hz kick: display $id mode $3(${4}Hz)->$1(${2}Hz), panel_vrr=${vrr_now}"
     done
+    [ "$kicked" = 1 ] || log_msg "SurfaceFlinger 120Hz kick: warning - 0 displays kicked (ids='$ids')"
 }
 
 release_surfaceflinger_pin() {
@@ -298,8 +311,14 @@ restore_oneui() {
     if [ -n "$ORIG_P0_MAX" ] && [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq ]; then
         echo "$ORIG_P0_MAX" > /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || true
     fi
+    if [ -n "$ORIG_P0_MIN" ] && [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq ]; then
+        echo "$ORIG_P0_MIN" > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 2>/dev/null || true
+    fi
     if [ -n "$ORIG_P6_MAX" ] && [ -w /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq ]; then
         echo "$ORIG_P6_MAX" > /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 2>/dev/null || true
+    fi
+    if [ -n "$ORIG_P6_MIN" ] && [ -w /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq ]; then
+        echo "$ORIG_P6_MIN" > /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq 2>/dev/null || true
     fi
     if [ -n "$ORIG_GPUMAX" ] && [ -w /sys/class/kgsl/kgsl-3d0/devfreq/max_freq ]; then
         echo "$ORIG_GPUMAX" > /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null || true
@@ -404,19 +423,21 @@ RING_PATH="$DEVICE_DIR/data/framebuffer.ring"
 SIM_ENV_USE="$IOS27_STAGE/sim.env"
 BOOTSTRAP_USE="$IOS27_STAGE/bootstrap.plist"
 if [ -d "$TMPFS_FB_DIR" ] && [ -f "$IOS27_STAGE/sim.env" ] && [ -f "$IOS27_STAGE/bootstrap-tmpfs.plist" ]; then
-    grep -vE '^(SIMFB_RING|SIMFB_OUT|SIMFB_RING_IDLE_MS|SIMFB_HZ)=' "$IOS27_STAGE/sim.env" > "$SIM_TMPFS_ENV" 2>/dev/null || true
+    grep -vE '^(SIMFB_RING|SIMFB_OUT|SIMFB_RING_IDLE_MS|SIMFB_HZ|SIMHID_LOG|OS_ACTIVITY_MODE)=' "$IOS27_STAGE/sim.env" > "$SIM_TMPFS_ENV" 2>/dev/null || true
     {
         printf 'SIMFB_RING=/Volumes/SystemRoot%s/framebuffer.ring\n' "$TMPFS_FB_DIR"
         printf 'SIMFB_OUT=/Volumes/SystemRoot/dev/null\n'
         printf 'SIMFB_RING_IDLE_MS=0\n'
-        printf 'SIMFB_HZ=%s\n' "$FPS_HZ"
+        printf 'SIMFB_HZ=0\n'
+        printf 'SIMHID_LOG=/Volumes/SystemRoot/dev/null\n'
+        printf 'OS_ACTIVITY_MODE=disable\n'
     } >> "$SIM_TMPFS_ENV"
     chown "$IOS27_UID:$IOS27_UID" "$SIM_TMPFS_ENV" 2>/dev/null || true
     chmod 644 "$SIM_TMPFS_ENV" 2>/dev/null || true
     RING_PATH="$TMPFS_FB_DIR/framebuffer.ring"
     SIM_ENV_USE="$SIM_TMPFS_ENV"
     BOOTSTRAP_USE="$IOS27_STAGE/bootstrap-tmpfs.plist"
-    log_msg "Using tmpfs RAM framebuffer ring ($RING_PATH, SIMFB_RING_IDLE_MS=0, ${FPS_HZ}Hz)"
+    log_msg "Using tmpfs RAM framebuffer ring ($RING_PATH, SIMFB_RING_IDLE_MS=0, SIMFB_HZ=0 immediate)"
 fi
 
 # --- 5. START FULLSCREEN 120Hz FUTEX+NEON HWC DISPLAY IMMEDIATELY (INSTANT ANIMATED BOOT SPLASH!) ---
@@ -458,6 +479,8 @@ setsid "$SU_BIN" -M -g "$IOS27_UID" -G 3003 "$IOS27_UID" -s /system/bin/sh -c "
         ONEOS_IOS27_SIM_ENV='$SIM_ENV_USE' \
         ONEOS_IOS27_BOOTSTRAP_PLIST='$BOOTSTRAP_USE' \
         ONEOS_IOS27_FPS='$FPS_HZ' \
+        ONEOS_IOS27_SIMFB_HZ=0 \
+        ONEOS_MTLVK_TIMING=1 \
         IOS27_DNS_SERVERS='$IOS27_DNS_SERVERS' \
         ONEOS_RETURN_MAX='$SESSION_MAX' \
         ONEOS_RETURN_KEYS=1 \
@@ -481,8 +504,8 @@ while [ "$elapsed" -lt "$SESSION_MAX" ]; do
         log_msg "iOS 27 guest supervisor exited; returning cleanly to One UI"
         break
     fi
-    # Boost critical rendering/IPC daemons once booted so background indexing never starves frames.
-    if [ "$reniced_guest" = 0 ] && [ "$elapsed" -ge 8 ]; then
+    # Boost critical rendering/GPU/IPC daemons once booted (and refresh every 15s for newly launched helpers).
+    if [ "$elapsed" -ge 6 ] && { [ "$reniced_guest" = 0 ] || [ $((elapsed % 15)) -eq 0 ]; }; then
         for cname in mtlvk darlingserver; do
             for cp in $(pidof "$cname" 2>/dev/null || true); do
                 renice -n -10 "$cp" 2>/dev/null || true
@@ -492,7 +515,7 @@ while [ "$elapsed" -lt "$SESSION_MAX" ]; do
             [ -r "/proc/$mp/cmdline" ] || continue
             cl=$(tr '\0' ' ' < "/proc/$mp/cmdline" 2>/dev/null || true)
             case "$cl" in
-                *backboardd*|*SpringBoard.app/SpringBoard*) renice -n -10 "$mp" 2>/dev/null || true ;;
+                *backboardd*|*SpringBoard.app/SpringBoard*|*ios27-metalhostd*|*iosurfaced*) renice -n -10 "$mp" 2>/dev/null || true ;;
             esac
         done
         reniced_guest=1

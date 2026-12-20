@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <linux/futex.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -39,7 +40,97 @@ typedef struct {
     float win_fps;
     int stat_tick;
     char path[512];
+    /* Persistent second worker thread splitting NEON BGRA->RGBA rows across 2 cores (~0.45 ms). */
+    pthread_t worker;
+    pthread_mutex_t w_mu;
+    pthread_cond_t w_go;
+    pthread_cond_t w_done;
+    bool worker_started;
+    bool w_stop;
+    bool w_has_job;
+    const uint8_t *w_base;
+    ios27_sfbr_snapshot_t w_snap;
+    uint8_t *w_dst;
+    uint32_t w_dst_stride;
+    uint32_t w_y0;
+    uint32_t w_y1;
 } ring_ctx_t;
+
+static void *neon_worker_main(void *arg) {
+    ring_ctx_t *ctx = (ring_ctx_t *)arg;
+    pthread_mutex_lock(&ctx->w_mu);
+    for (;;) {
+        while (!ctx->w_has_job && !ctx->w_stop) {
+            pthread_cond_wait(&ctx->w_go, &ctx->w_mu);
+        }
+        if (ctx->w_stop) break;
+        const uint8_t *base = ctx->w_base;
+        ios27_sfbr_snapshot_t snap = ctx->w_snap;
+        uint8_t *dst = ctx->w_dst;
+        uint32_t dst_stride = ctx->w_dst_stride;
+        uint32_t y0 = ctx->w_y0;
+        uint32_t y1 = ctx->w_y1;
+        pthread_mutex_unlock(&ctx->w_mu);
+
+        ios27_sfbr_blit_rgba_rows(base, &snap, dst, dst_stride, y0, y1);
+
+        pthread_mutex_lock(&ctx->w_mu);
+        ctx->w_has_job = false;
+        pthread_cond_signal(&ctx->w_done);
+    }
+    pthread_mutex_unlock(&ctx->w_mu);
+    return NULL;
+}
+
+static void neon_worker_start(ring_ctx_t *ctx) {
+    pthread_mutex_init(&ctx->w_mu, NULL);
+    pthread_cond_init(&ctx->w_go, NULL);
+    pthread_cond_init(&ctx->w_done, NULL);
+    if (pthread_create(&ctx->worker, NULL, neon_worker_main, ctx) == 0) {
+        ctx->worker_started = true;
+    }
+}
+
+static void neon_worker_stop(ring_ctx_t *ctx) {
+    if (ctx->worker_started) {
+        pthread_mutex_lock(&ctx->w_mu);
+        ctx->w_stop = true;
+        pthread_cond_signal(&ctx->w_go);
+        pthread_mutex_unlock(&ctx->w_mu);
+        pthread_join(ctx->worker, NULL);
+        ctx->worker_started = false;
+    }
+    pthread_cond_destroy(&ctx->w_done);
+    pthread_cond_destroy(&ctx->w_go);
+    pthread_mutex_destroy(&ctx->w_mu);
+}
+
+static bool blit_parallel_rgba(ring_ctx_t *ctx, const ios27_sfbr_snapshot_t *snap,
+                               uint8_t *dst_bits, uint32_t dst_stride_bytes) {
+    if (!ctx->worker_started || snap->height < 256U) {
+        return ios27_sfbr_blit_rgba(ctx->map, snap, dst_bits, dst_stride_bytes);
+    }
+    uint32_t mid = snap->height / 2U;
+    pthread_mutex_lock(&ctx->w_mu);
+    ctx->w_base = ctx->map;
+    ctx->w_snap = *snap;
+    ctx->w_dst = dst_bits;
+    ctx->w_dst_stride = dst_stride_bytes;
+    ctx->w_y0 = 0U;
+    ctx->w_y1 = mid;
+    ctx->w_has_job = true;
+    pthread_cond_signal(&ctx->w_go);
+    pthread_mutex_unlock(&ctx->w_mu);
+
+    ios27_sfbr_blit_rgba_rows(ctx->map, snap, dst_bits, dst_stride_bytes, mid, snap->height);
+
+    pthread_mutex_lock(&ctx->w_mu);
+    while (ctx->w_has_job) {
+        pthread_cond_wait(&ctx->w_done, &ctx->w_mu);
+    }
+    pthread_mutex_unlock(&ctx->w_mu);
+    return ios27_sfbr_verify_seqlock(ctx->map, snap);
+}
 
 static void ring_unmap(ring_ctx_t *ctx) {
     if (ctx->map && ctx->map != MAP_FAILED) {
@@ -121,6 +212,7 @@ Java_org_ios27_oneosdisplay_OneOSIos27Display_nativeOpenRing(JNIEnv *env, jclass
             ctx = NULL;
         } else {
             memcpy(ctx->path, cpath, len + 1);
+            neon_worker_start(ctx);
         }
     }
     (*env)->ReleaseStringUTFChars(env, jpath, cpath);
@@ -132,6 +224,7 @@ Java_org_ios27_oneosdisplay_OneOSIos27Display_nativeCloseRing(JNIEnv *env, jclas
     (void)env; (void)cls;
     ring_ctx_t *ctx = (ring_ctx_t *)(intptr_t)handle;
     if (!ctx) return;
+    neon_worker_stop(ctx);
     if (ctx->win) {
         ANativeWindow_release(ctx->win);
         ctx->win = NULL;
@@ -333,7 +426,7 @@ Java_org_ios27_oneosdisplay_OneOSIos27Display_nativeBlitRing(
     if (buf.bits && buf.width >= (int32_t)snap.width && buf.height >= (int32_t)snap.height &&
         buf.stride >= (int32_t)snap.width &&
         (buf.format == WINDOW_FORMAT_RGBA_8888 || buf.format == WINDOW_FORMAT_RGBX_8888)) {
-        ok = ios27_sfbr_blit_rgba(ctx->map, &snap, (uint8_t *)buf.bits, (uint32_t)buf.stride * 4U);
+        ok = blit_parallel_rgba(ctx, &snap, (uint8_t *)buf.bits, (uint32_t)buf.stride * 4U);
     }
 
     int post_rc = ANativeWindow_unlockAndPost(win);

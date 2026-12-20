@@ -362,10 +362,12 @@ def build_stage(
         if catalog_v and lbl == 'com.apple.SpringBoard':
             inserts.append(catalog_v)
         env['DYLD_INSERT_LIBRARIES'] = ':'.join(inserts)
+        env['OS_ACTIVITY_MODE'] = 'disable'
         if lbl in ('com.apple.backboardd', 'com.apple.SpringBoard'):
             env['IOS_SIMULATOR_IOKITSIMD'] = '1'
         if lbl == 'com.apple.backboardd':
-            env['SIMFB_HZ'] = str(fps)
+            # Let bootstrap.plist / bootstrap-tmpfs.plist control SIMFB_HZ (0 in OneOS takeover) and SIMHID_LOG.
+            env.pop('SIMFB_HZ', None)
         if lbl == 'org.ios27.iosurfaced':
             env.pop('X86SIM_IOSURFACE_LOG', None)
         (ld_out / f'{lbl}.plist').write_bytes(plistlib.dumps(job))
@@ -491,8 +493,10 @@ def build_stage(
     bootstrap['LogAllBootstrapErrors'] = False
     bootstrap['Bootstrap']['ChildDefaults']['SIMFB_HZ'] = str(fps)
     bootstrap['Bootstrap']['ChildDefaults']['IOS_SIMULATOR_IOKITSIMD'] = '1'
+    bootstrap['Bootstrap']['ChildDefaults']['OS_ACTIVITY_MODE'] = 'disable'
     for key in ('Self', 'Child', 'ChildDefaults'):
         bootstrap['Bootstrap'][key]['IOS_SIMULATOR_SYSLOG_SOCKET'] = vpath(syslog_sock)
+        bootstrap['Bootstrap'][key]['OS_ACTIVITY_MODE'] = 'disable'
         bootstrap['Bootstrap'][key].pop('DYLD_PRINT_LIBRARIES', None)
         bootstrap['Bootstrap'][key].pop('DYLD_PRINT_INITIALIZERS', None)
         bootstrap['Bootstrap'][key].pop('DYLD_PRINT_TO_FILE', None)
@@ -505,7 +509,8 @@ def build_stage(
     (local_out / 'bootstrap.plist').write_bytes(plistlib.dumps(bootstrap))
 
     # 7b. Write bootstrap-tmpfs.plist for rooted OneOS takeover (puts framebuffer.ring in /tmp tmpfs RAM,
-    #     eliminating F2FS flash writeback & 130ms copy spikes while keeping unrooted preview untouched).
+    #     disables SimFramebuffer software vsync timer so SurfaceFlinger HW VSync paces directly, and
+    #     mutes simhid flash logging while keeping unrooted preview untouched).
     bootstrap_tmpfs = plistlib.loads(plistlib.dumps(bootstrap))
     tmpfs_ring = vpath('/tmp/ios27-fb/framebuffer.ring')
     tmpfs_out = vpath('/dev/null')
@@ -513,7 +518,8 @@ def build_stage(
         bootstrap_tmpfs['Bootstrap'][key]['SIMFB_RING'] = tmpfs_ring
         bootstrap_tmpfs['Bootstrap'][key]['SIMFB_OUT'] = tmpfs_out
         bootstrap_tmpfs['Bootstrap'][key]['SIMFB_RING_IDLE_MS'] = '0'
-        bootstrap_tmpfs['Bootstrap'][key]['SIMFB_HZ'] = str(fps)
+        bootstrap_tmpfs['Bootstrap'][key]['SIMFB_HZ'] = '0'
+        bootstrap_tmpfs['Bootstrap'][key]['SIMHID_LOG'] = tmpfs_out
     (local_out / 'bootstrap-tmpfs.plist').write_bytes(plistlib.dumps(bootstrap_tmpfs))
 
     # 8. Write sim.env

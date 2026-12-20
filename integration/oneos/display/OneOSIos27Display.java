@@ -396,6 +396,10 @@ public final class OneOSIos27Display {
                         if (neonDims[0] > 0 && neonDims[1] > 0 && (bufW != neonDims[0] || bufH != neonDims[1])) {
                             bufW = neonDims[0];
                             bufH = neonDims[1];
+                            try {
+                                call(queue, "update", new Class<?>[]{sc, int.class, int.class, int.class},
+                                        layer, bufW, bufH, 1);
+                            } catch (Exception ignored) { }
                             applyLayerTransform(tx, sc, layer, size[0], size[1], bufW, bufH);
                             requestHighRefreshRate(surface, tx, sc, layer, panelTargetHz);
                         }

@@ -65,11 +65,12 @@ static inline bool ios27_sfbr_valid_header(const uint8_t *base, size_t file_size
     return true;
 }
 
-/* Single-pass BGRA8888 -> RGBA8888 row conversion. */
+/* Single-pass BGRA8888 -> RGBA8888 row conversion with prefetching. */
 static inline void ios27_bgra_to_rgba_row(uint8_t *dst, const uint8_t *src, size_t width_px) {
     size_t x = 0;
 #if IOS27_HAS_NEON
     for (; x + 16U <= width_px; x += 16U) {
+        __builtin_prefetch(src + (x + 64U) * 4U, 0, 0);
         uint8x16x4_t px = vld4q_u8(src + x * 4U);
         uint8x16_t tmp = px.val[0];
         px.val[0] = px.val[2];
@@ -140,16 +141,22 @@ static inline int ios27_sfbr_peek(const uint8_t *base, size_t file_size,
     return 1;
 }
 
-/* Copy a peeked SFBR frame into RGBA8888 destination and verify the seqlock held across the copy. */
-static inline bool ios27_sfbr_blit_rgba(const uint8_t *base, const ios27_sfbr_snapshot_t *snap,
-                                        uint8_t *dst_bits, uint32_t dst_stride_bytes) {
-    if (!base || !snap || !dst_bits || dst_stride_bytes < snap->width * 4U) return false;
+/* Copy rows [y_start, y_end) of a peeked SFBR frame into RGBA8888 destination (no seqlock check). */
+static inline void ios27_sfbr_blit_rgba_rows(const uint8_t *base, const ios27_sfbr_snapshot_t *snap,
+                                             uint8_t *dst_bits, uint32_t dst_stride_bytes,
+                                             uint32_t y_start, uint32_t y_end) {
+    if (!base || !snap || !dst_bits || dst_stride_bytes < snap->width * 4U) return;
+    if (y_end > snap->height) y_end = snap->height;
     const uint8_t *src_base = base + IOS27_SFBR_HEADER_SIZE + (size_t)snap->slot * (size_t)snap->slot_bytes;
-    for (uint32_t y = 0; y < snap->height; ++y) {
+    for (uint32_t y = y_start; y < y_end; ++y) {
         ios27_bgra_to_rgba_row(dst_bits + (size_t)y * dst_stride_bytes,
                                src_base + (size_t)y * snap->stride,
                                snap->width);
     }
+}
+
+/* Verify that the SFBR seqlock header & slot metadata held unchanged across a blit. */
+static inline bool ios27_sfbr_verify_seqlock(const uint8_t *base, const ios27_sfbr_snapshot_t *snap) {
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     if (ios27_le64(base + 32) != snap->seq ||
         ios27_le32(base + 40) != snap->slot ||
@@ -161,6 +168,14 @@ static inline bool ios27_sfbr_blit_rgba(const uint8_t *base, const ios27_sfbr_sn
         if (ios27_le64(meta + (size_t)i * 8U) != snap->slot_meta[i]) return false;
     }
     return true;
+}
+
+/* Copy a peeked SFBR frame into RGBA8888 destination and verify the seqlock held across the copy. */
+static inline bool ios27_sfbr_blit_rgba(const uint8_t *base, const ios27_sfbr_snapshot_t *snap,
+                                        uint8_t *dst_bits, uint32_t dst_stride_bytes) {
+    if (!base || !snap || !dst_bits || dst_stride_bytes < snap->width * 4U) return false;
+    ios27_sfbr_blit_rgba_rows(base, snap, dst_bits, dst_stride_bytes, 0U, snap->height);
+    return ios27_sfbr_verify_seqlock(base, snap);
 }
 
 #endif /* IOS27_NEON_BLIT_H */
