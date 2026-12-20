@@ -47,6 +47,27 @@ public final class OneOSIos27Display {
     private long lastFallbackMtime = -1;
     private int frameW, frameH;
     private int ringCheckTick;
+    private static boolean neonLoaded;
+
+    private static native long nativeOpenRing(String path);
+    private static native void nativeCloseRing(long handle);
+    private static native int nativeBlitRing(long handle, Surface surface, int[] outDims);
+
+    private static boolean tryLoadNeon(String explicitPath) {
+        if (neonLoaded) return true;
+        String path = (explicitPath != null && !explicitPath.isEmpty())
+                ? explicitPath : System.getenv("ONEOS_IOS27_NEON_LIB");
+        if (path == null || path.isEmpty()) return false;
+        File lib = new File(path);
+        if (!lib.isFile()) return false;
+        try {
+            System.load(lib.getAbsolutePath());
+            neonLoaded = true;
+            return true;
+        } catch (UnsatisfiedLinkError | SecurityException ignored) {
+            return false;
+        }
+    }
 
     private static Object call(Object o, String name, Class<?>[] types, Object... args) throws Exception {
         return o.getClass().getMethod(name, types).invoke(o, args);
@@ -237,7 +258,10 @@ public final class OneOSIos27Display {
         } catch (Exception ignored) { }
     }
 
-    private void runLoop(File dataDir, File stopFile, File readyFile, int targetFps) throws Exception {
+    private void runLoop(File dataDir, File stopFile, File readyFile, int targetFps, String neonLibPath) throws Exception {
+        boolean useNeon = tryLoadNeon(neonLibPath);
+        long neonHandle = 0L;
+        int[] neonDims = new int[2];
         Class<?> sc = Class.forName("android.view.SurfaceControl");
         Class<?> builderCls = Class.forName("android.view.SurfaceControl$Builder");
 
@@ -295,6 +319,10 @@ public final class OneOSIos27Display {
         int dimCheckTick = 0;
 
         try {
+            if (useNeon) {
+                neonHandle = nativeOpenRing(ringFile.getAbsolutePath());
+                if (neonHandle == 0L) useNeon = false;
+            }
             while (!stopFile.exists()) {
                 long t0 = System.nanoTime();
                 if (++dimCheckTick >= 60) {
@@ -309,17 +337,40 @@ public final class OneOSIos27Display {
                 }
 
                 boolean gotFrame = false;
-                try {
-                    if (ringFile.isFile()) {
-                        gotFrame = readRing(ringFile);
-                    } else if (bgraFile.isFile()) {
-                        gotFrame = readFallback(bgraFile);
+                boolean postedNative = false;
+                if (useNeon && neonHandle != 0L) {
+                    int nrc = nativeBlitRing(neonHandle, surface, neonDims);
+                    if (nrc > 0) {
+                        gotFrame = true;
+                        postedNative = true;
+                        if (neonDims[0] > 0 && neonDims[1] > 0 && (bufW != neonDims[0] || bufH != neonDims[1])) {
+                            bufW = neonDims[0];
+                            bufH = neonDims[1];
+                            applyLayerTransform(tx, sc, layer, size[0], size[1], bufW, bufH);
+                        }
+                        if (!readyMarked) {
+                            writeReady(readyFile);
+                            readyMarked = true;
+                        }
+                    } else if (nrc < 0) {
+                        // Fall back cleanly to Java MappedByteBuffer path if ANativeWindow rejected geometry.
+                        useNeon = false;
                     }
-                } catch (IOException ignored) {
-                    closeMappedRing();
                 }
 
-                if (gotFrame) {
+                if (!useNeon) {
+                    try {
+                        if (ringFile.isFile()) {
+                            gotFrame = readRing(ringFile);
+                        } else if (bgraFile.isFile()) {
+                            gotFrame = readFallback(bgraFile);
+                        }
+                    } catch (IOException ignored) {
+                        closeMappedRing();
+                    }
+                }
+
+                if (gotFrame && !postedNative) {
                     if (bufW != frameW || bufH != frameH) {
                         bufW = frameW;
                         bufH = frameH;
@@ -369,6 +420,7 @@ public final class OneOSIos27Display {
                 Thread.sleep(sleepMs);
             }
         } finally {
+            if (neonHandle != 0L) nativeCloseRing(neonHandle);
             closeMappedRing();
             if (bitmap != null) bitmap.recycle();
             try {
@@ -397,6 +449,7 @@ public final class OneOSIos27Display {
             try { fps = Math.max(1, Math.min(120, Integer.parseInt(args[3]))); }
             catch (NumberFormatException ignored) { }
         }
-        new OneOSIos27Display().runLoop(dataDir, stopFile, readyFile, fps);
+        String neonLib = (args.length >= 5) ? args[4] : null;
+        new OneOSIos27Display().runLoop(dataDir, stopFile, readyFile, fps, neonLib);
     }
 }

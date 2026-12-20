@@ -102,6 +102,19 @@ def build_aaudio_bridge(sdk: Path, out_bin: Path) -> None:
         out_bin.chmod(0o755)
 
 
+def build_neon_blit(sdk: Path, out_so: Path) -> None:
+    host_tag = 'windows-x86_64' if os.name == 'nt' else 'linux-x86_64'
+    suffix = '.cmd' if os.name == 'nt' else ''
+    cc = newest_tool(
+        sdk, f'ndk/*/toolchains/llvm/prebuilt/{host_tag}/bin/aarch64-linux-android30-clang{suffix}'
+    )
+    out_so.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([
+        str(cc), '-shared', '-fPIC', '-std=c11', '-O3', '-Wall', '-Wextra', '-Werror',
+        str(HERE / 'native/ios27_neon_blit_jni.c'), '-landroid', '-o', str(out_so),
+    ], check=True, timeout=60)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sdk', type=Path, help='Android SDK path (defaults to ANDROID_HOME)')
@@ -115,13 +128,15 @@ def main(argv: list[str] | None = None) -> None:
     dex_path = out_dir / 'OneOSIos27Display.dex'
     hid_path = out_dir / 'ios27-evdev-hid'
     audio_path = out_dir / 'ios27-aaudio-bridge'
+    neon_path = out_dir / 'libios27_neon_blit.so'
 
     build_display_dex(sdk, dex_path)
     build_evdev_hid(sdk, hid_path)
     build_aaudio_bridge(sdk, audio_path)
+    build_neon_blit(sdk, neon_path)
 
     manifest_lines = []
-    for p in (dex_path, hid_path, audio_path):
+    for p in (dex_path, hid_path, audio_path, neon_path):
         digest = sha256(p.read_bytes()).hexdigest()
         manifest_lines.append(f'{digest}  {p.name}')
         print(f'Built {p.name}: {p.stat().st_size:,} B  sha256={digest}')

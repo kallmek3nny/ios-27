@@ -177,17 +177,18 @@ if [ -x "$AUDIO_BRIDGE" ]; then
 fi
 
 # 3. Start fullscreen SurfaceFlinger BLAST presenter + hardware evdev HID bridge in container mode
+NEON_BLIT_LIB="${ONEOS_IOS27_NEON_LIB:-$IOS27_ROOT/libios27_neon_blit.so}"
 if [ "$EXEC_MODE" = "oneos-container" ] && [ -f "$DISPLAY_DEX" ]; then
     rm -f "$PID_DIR/display.stop" "$PID_DIR/display.ready"
     (
         echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
         echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
-        exec env CLASSPATH="$DISPLAY_DEX" app_process64 /system/bin \
+        exec env CLASSPATH="$DISPLAY_DEX" ONEOS_IOS27_NEON_LIB="$NEON_BLIT_LIB" app_process64 /system/bin \
             org.ios27.oneosdisplay.OneOSIos27Display \
-            "$DEVICE_DIR/data" "$PID_DIR/display.stop" "$PID_DIR/display.ready" "$FPS_HZ"
+            "$DEVICE_DIR/data" "$PID_DIR/display.stop" "$PID_DIR/display.ready" "$FPS_HZ" "$NEON_BLIT_LIB"
     ) </dev/null >"$LOG_DIR/display.log" 2>&1 &
     echo $! > "$PID_DIR/display.pid"
-    status_note "Started OneOSIos27Display BLAST presenter (pid=$!, ${FPS_HZ}Hz)"
+    status_note "Started OneOSIos27Display BLAST presenter (pid=$!, ${FPS_HZ}Hz, neon=$([ -f "$NEON_BLIT_LIB" ] && echo on || echo java))"
 fi
 
 EVDEV_HID="$DARLING_BIN/ios27-evdev-hid"

@@ -194,9 +194,12 @@ STANDALONE_FILES: tuple[tuple[Path, str], ...] = (
     (HERE / 'native/ios27_evdev_hid.c', 'switcher/native/ios27_evdev_hid.c'),
     (HERE / 'native/ios27_audio_proto.h', 'switcher/native/ios27_audio_proto.h'),
     (HERE / 'native/ios27_aaudio_bridge.c', 'switcher/native/ios27_aaudio_bridge.c'),
+    (HERE / 'native/ios27_neon_blit.h', 'switcher/native/ios27_neon_blit.h'),
+    (HERE / 'native/ios27_neon_blit_jni.c', 'switcher/native/ios27_neon_blit_jni.c'),
     (HERE / 'display/Ios27DisplayMath.java', 'switcher/patches/Ios27DisplayMath.java'),
     (HERE / 'display/OneOSIos27Display.java', 'switcher/patches/OneOSIos27Display.java'),
     (HERE / 'kotlin/Ios27Runtime.kt', 'app-android/core/model/src/main/kotlin/com/fahadali/oneos/core/model/Ios27Runtime.kt'),
+    (HERE / 'kotlin/Ios27RuntimeTest.kt', 'app-android/core/model/src/test/kotlin/com/fahadali/oneos/core/model/Ios27RuntimeTest.kt'),
 )
 
 

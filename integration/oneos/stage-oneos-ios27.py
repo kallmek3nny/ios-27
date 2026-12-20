@@ -222,7 +222,7 @@ def build_stage(
 ) -> dict[str, object]:
     """Generate all pre-resolved plists, scripts, shims, and manifest into local_out."""
     artifacts_dir = kit / 'oneos-ios27'
-    for req in ('OneOSIos27Display.dex', 'ios27-evdev-hid', 'ios27-aaudio-bridge'):
+    for req in ('OneOSIos27Display.dex', 'ios27-evdev-hid', 'ios27-aaudio-bridge', 'libios27_neon_blit.so'):
         if not (artifacts_dir / req).is_file():
             raise FileNotFoundError(
                 f'Missing {artifacts_dir / req}; run python integration/oneos/build-oneos-ios27-artifacts.py first'
@@ -522,7 +522,7 @@ def build_stage(
     for script_name in ('oneos_ios27_preflight.sh', 'oneos_ios27_switch.sh', 'oneos_ios27_return.sh', 'launch-guest.sh'):
         _write_lf(local_out / script_name, (HERE / 'assets' / script_name).read_text(encoding='utf-8'))
 
-    for art in ('OneOSIos27Display.dex', 'ios27-evdev-hid', 'ios27-aaudio-bridge'):
+    for art in ('OneOSIos27Display.dex', 'ios27-evdev-hid', 'ios27-aaudio-bridge', 'libios27_neon_blit.so'):
         shutil.copy2(artifacts_dir / art, local_out / art)
 
     # Host bridge binaries (dns + syslog) staged alongside OneOS scripts for darling/bin
@@ -549,7 +549,7 @@ def build_stage(
 
     manifest_items = [
         'oneos_ios27_preflight.sh', 'oneos_ios27_switch.sh', 'oneos_ios27_return.sh', 'launch-guest.sh',
-        'OneOSIos27Display.dex', 'ios27-evdev-hid', 'ios27-aaudio-bridge',
+        'OneOSIos27Display.dex', 'ios27-evdev-hid', 'ios27-aaudio-bridge', 'libios27_neon_blit.so',
         'bootstrap.plist', 'sim.env', 'session-config.env',
     ]
     manifest_lines = []
