@@ -37,23 +37,23 @@ status_note() {
 
 start_softdog_feeder() {
     # Samsung's software watchdog (100 s) was previously fed by One UI's system_server.
-    # Mirror OneOS guest_prepare.sh: kick active software watchdog nodes every 15 s
-    # so the device never panics mid-session while One UI is paused.
-    (
+    # Mirror OneOS guest_prepare.sh in an isolated setsid session (never an mksh inline
+    # subshell, whose SIGTERM can propagate back to the parent process group).
+    setsid /system/bin/sh -c '
         echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
         echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
         while true; do
             for wd in /dev/softdog /dev/watchdog; do
-                [ -c "$wd" ] && printf 'V' > "$wd" 2>/dev/null || true
+                [ -c "$wd" ] && { printf "V" > "$wd"; } 2>/dev/null || true
             done
-            if [ -s "$STAGE/host_softdog_nodes" ]; then
+            if [ -s "$1" ]; then
                 while IFS= read -r node; do
-                    [ -c "$node" ] && printf 'V' > "$node" 2>/dev/null || true
-                done < "$STAGE/host_softdog_nodes"
+                    [ -c "$node" ] && { printf "V" > "$node"; } 2>/dev/null || true
+                done < "$1"
             fi
             sleep 15
         done
-    ) </dev/null >/dev/null 2>&1 &
+    ' _ "$STAGE/host_softdog_nodes" </dev/null >/dev/null 2>&1 &
     echo $! > "$PID_DIR/softdog.pid"
     status_note "Started Samsung softdog feeder (pid=$!)"
 }
@@ -85,6 +85,7 @@ ensure_host_surfaceflinger() {
 }
 
 cleanup_and_return() {
+    trap '' INT TERM
     status_note "Stopping iOS 27 guest session..."
     /system/bin/sh "$SCRIPT_DIR/oneos_ios27_return.sh"
     if [ "$EXEC_MODE" = "oneos-container" ] && [ -x "$STAGE/return_to_oneui.sh" ]; then

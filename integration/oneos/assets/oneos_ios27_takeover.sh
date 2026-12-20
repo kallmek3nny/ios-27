@@ -124,11 +124,13 @@ done 2>/dev/null | sort -u > "$SOFTDOG_LIST"
 
 kill_pf() {
     pf="$1"
+    sig="${2:-TERM}"
     [ -f "$pf" ] || return 0
     pid=$(tr -dc '0-9' < "$pf" 2>/dev/null || true)
     rm -f "$pf"
     [ -n "$pid" ] && [ "$pid" != "$$" ] || return 0
-    kill -TERM "$pid" 2>/dev/null || true
+    kill -"$sig" "$pid" 2>/dev/null || true
+    [ "$sig" = "KILL" ] && return 0
     i=0
     while [ "$i" -lt 10 ]; do
         kill -0 "$pid" 2>/dev/null || return 0
@@ -140,28 +142,32 @@ kill_pf() {
 
 RETURNED=0
 restore_oneui() {
+    # Never let a child signal interrupt One UI restoration mid-flight.
+    trap '' INT TERM
     [ "$RETURNED" = 1 ] && return 0
     RETURNED=1
     log_msg "Returning cleanly to One UI (in-place)..."
+    : > "$RUN_DIR/workers.stop" 2>/dev/null || true
 
     # 1. Stop unprivileged iOS 27 guest session cleanly
     : > "$GUEST_RETURN_REQ" 2>/dev/null || true
     sleep 1
-    kill_pf "$RUN_DIR/guest.pid"
+    kill_pf "$RUN_DIR/guest.pid" TERM
     ONEOS_STAGE="$IOS27_STAGE" \
     ONEOS_IOS27_ROOT="$IOS27_STAGE" \
     ONEOS_IOS27_DARLING_DIR="$DARLING_DIR" \
     ONEOS_IOS27_DEVICE_DIR="$DEVICE_DIR" \
-        "$SU_BIN" -M "$IOS27_UID" -s /system/bin/sh -c "/system/bin/sh '$IOS27_STAGE/oneos_ios27_return.sh'" \
+        "$SU_BIN" -M -g "$IOS27_UID" -G 3003 "$IOS27_UID" -s /system/bin/sh -c "/system/bin/sh '$IOS27_STAGE/oneos_ios27_return.sh'" \
         </dev/null >>"$RUN_DIR/takeover.log" 2>&1 || true
 
     # 2. Remove fullscreen BLAST display layer & stop hardware input/keepers
     : > "$RUN_DIR/display.stop" 2>/dev/null || true
     sleep 0.3
-    kill_pf "$RUN_DIR/display.pid"
-    kill_pf "$RUN_DIR/evdev.pid"
-    kill_pf "$RUN_DIR/zygote_guard.pid"
-    kill_pf "$RUN_DIR/softdog.pid"
+    kill_pf "$RUN_DIR/display.pid" TERM
+    kill_pf "$RUN_DIR/evdev.pid" TERM
+    # Kill shell loop helpers directly with SIGKILL (they run in isolated setsid sessions).
+    kill_pf "$RUN_DIR/zygote_guard.pid" KILL
+    kill_pf "$RUN_DIR/softdog.pid" KILL
 
     # 3. Restore volatile host knobs & bring One UI back
     if [ -n "$ORIG_CPUMAX" ] && [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ]; then
@@ -173,36 +179,45 @@ restore_oneui() {
     [ "$ORIG_SELINUX" = "Enforcing" ] && setenforce 1 2>/dev/null || true
     [ "$HAD_PERFSERVER" = 1 ] && setprop ctl.start perfsdkserver 2>/dev/null || true
     setprop ctl.start surfaceflinger 2>/dev/null || true
-    setprop ctl.start zygote 2>/dev/null || true
-    [ "$HAD_ZYGOTE2" = 1 ] && setprop ctl.start zygote_secondary 2>/dev/null || true
+    tries=0
+    while [ "$tries" -lt 4 ]; do
+        setprop ctl.start zygote 2>/dev/null || true
+        [ "$HAD_ZYGOTE2" = 1 ] && setprop ctl.start zygote_secondary 2>/dev/null || true
+        sleep 1
+        [ "$(getprop init.svc.zygote 2>/dev/null)" = "running" ] && break
+        tries=$((tries + 1))
+    done
 
-    rm -f "$RETURN_REQ" "$GUEST_RETURN_REQ" "$RUN_DIR/display.stop" "$RUN_DIR/display.ready"
-    log_msg "One UI resumed cleanly (zero persist/data/apex modifications)."
+    rm -f "$RETURN_REQ" "$GUEST_RETURN_REQ" "$RUN_DIR/display.stop" "$RUN_DIR/display.ready" "$RUN_DIR/workers.stop"
+    log_msg "One UI resumed cleanly (zygote=$(getprop init.svc.zygote 2>/dev/null || echo ?), selinux=$(getenforce 2>/dev/null || echo ?))."
 }
 
 trap 'restore_oneui; exit 0' INT TERM EXIT
 
 # --- 3. ARM ESCAPE HATCH & SOFTDOG FEEDER BEFORE PAUSING ONE UI ---
+# Launch all helpers via setsid + standalone /system/bin/sh -c (NEVER mksh inline subshells)
+# so terminating a helper can never propagate SIGTERM back to our process group.
+rm -f "$RUN_DIR/workers.stop"
 log_msg "Arming VolUp+VolDown 3s escape hatch & Samsung softdog feeder..."
 
-(
+setsid /system/bin/sh -c '
     echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
     echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
-    while true; do
+    while [ ! -f "$2" ]; do
         for wd in /dev/softdog /dev/watchdog; do
-            [ -c "$wd" ] && printf 'V' > "$wd" 2>/dev/null || true
+            [ -c "$wd" ] && { printf "V" > "$wd"; } 2>/dev/null || true
         done
-        if [ -s "$SOFTDOG_LIST" ]; then
+        if [ -s "$1" ]; then
             while IFS= read -r n; do
-                [ -c "$n" ] && printf 'V' > "$n" 2>/dev/null || true
-            done < "$SOFTDOG_LIST"
+                [ -c "$n" ] && { printf "V" > "$n"; } 2>/dev/null || true
+            done < "$1"
         fi
         sleep 10
     done
-) </dev/null >/dev/null 2>&1 &
+' _ "$SOFTDOG_LIST" "$RUN_DIR/workers.stop" </dev/null >/dev/null 2>&1 &
 echo $! > "$RUN_DIR/softdog.pid"
 
-"$EVDEV_HID" \
+setsid "$EVDEV_HID" \
     --simhid "$DEVICE_DIR/data/simhid.sock" \
     --return-file "$RETURN_REQ" </dev/null >"$RUN_DIR/evdev-hid.log" 2>&1 &
 echo $! > "$RUN_DIR/evdev.pid"
@@ -224,27 +239,28 @@ setprop ctl.stop zygote 2>/dev/null || true
 kill -9 $(pidof zygote64 2>/dev/null) 2>/dev/null || true
 kill -9 $(pidof zygote_secondary 2>/dev/null) 2>/dev/null || true
 kill -9 $(pidof system_server 2>/dev/null) 2>/dev/null || true
+sleep 0.3
 
-# Close softdog cleanly after system_server exits
+# Close softdog cleanly after system_server releases its fd
 for wd in /dev/watchdog /dev/softdog; do
-    [ -c "$wd" ] && printf 'V' > "$wd" 2>/dev/null || true
+    [ -c "$wd" ] && { printf 'V' > "$wd"; } 2>/dev/null || true
 done
 
 # Unlock full Snapdragon 8 Elite CPU clocks & touch booster (volatile sysfs)
 [ -w /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit ] && echo -1 > /sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit 2>/dev/null || true
 [ -w /sys/class/input_booster/enable_event ] && echo 1 > /sys/class/input_booster/enable_event 2>/dev/null || true
 
-# Keep init from respawning One UI zygote during the iOS 27 session
-(
+# Keep init from respawning One UI zygote during the iOS 27 session (isolated setsid session)
+setsid /system/bin/sh -c '
     echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
-    while true; do
+    while [ ! -f "$2" ]; do
         case "$(getprop init.svc.zygote 2>/dev/null)" in running|restarting) setprop ctl.stop zygote 2>/dev/null || true ;; esac
-        if [ "$HAD_ZYGOTE2" = 1 ]; then
+        if [ "$1" = 1 ]; then
             case "$(getprop init.svc.zygote_secondary 2>/dev/null)" in running|restarting) setprop ctl.stop zygote_secondary 2>/dev/null || true ;; esac
         fi
         sleep 1
     done
-) </dev/null >/dev/null 2>&1 &
+' _ "$HAD_ZYGOTE2" "$RUN_DIR/workers.stop" </dev/null >/dev/null 2>&1 &
 echo $! > "$RUN_DIR/zygote_guard.pid"
 
 # Ensure host surfaceflinger is running for our fullscreen BLAST presenter
@@ -254,18 +270,19 @@ if ! pidof surfaceflinger >/dev/null 2>&1; then
 fi
 
 # --- 5. START FULLSCREEN 60 FPS NEON HWC DISPLAY & UNPRIVILEGED iOS 27 GUEST ---
-(
+setsid /system/bin/sh -c '
     echo 0 > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
     echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
-    exec env CLASSPATH="$DISPLAY_DEX" ONEOS_IOS27_NEON_LIB="$NEON_LIB" app_process64 /system/bin \
+    exec env CLASSPATH="$1" ONEOS_IOS27_NEON_LIB="$2" app_process64 /system/bin \
         org.ios27.oneosdisplay.OneOSIos27Display \
-        "$DEVICE_DIR/data" "$RUN_DIR/display.stop" "$RUN_DIR/display.ready" "$FPS_HZ" "$NEON_LIB"
-) </dev/null >"$RUN_DIR/display.log" 2>&1 &
+        "$3" "$4" "$5" "$6" "$2"
+' _ "$DISPLAY_DEX" "$NEON_LIB" "$DEVICE_DIR/data" "$RUN_DIR/display.stop" "$RUN_DIR/display.ready" "$FPS_HZ" \
+    </dev/null >"$RUN_DIR/display.log" 2>&1 &
 echo $! > "$RUN_DIR/display.pid"
 log_msg "Started OneOSIos27Display NEON HWC presenter (pid=$(cat "$RUN_DIR/display.pid"), ${FPS_HZ}Hz)"
 
-# Launch iOS 27 guest stack as org.ios27.host's unprivileged UID (proven LAUNCHER_MODE_NONROOT)
-"$SU_BIN" -M "$IOS27_UID" -s /system/bin/sh -c "
+# Launch iOS 27 guest stack as org.ios27.host's unprivileged UID + AID_INET (3003) for Wi-Fi/DNS
+setsid "$SU_BIN" -M -g "$IOS27_UID" -G 3003 "$IOS27_UID" -s /system/bin/sh -c "
     exec env \
         ONEOS_IOS27_EXEC_MODE=android-userspace \
         ONEOS_STAGE='$IOS27_STAGE' \
@@ -280,7 +297,7 @@ log_msg "Started OneOSIos27Display NEON HWC presenter (pid=$(cat "$RUN_DIR/displ
         /system/bin/sh '$IOS27_STAGE/oneos_ios27_switch.sh'
 " </dev/null >"$RUN_DIR/guest-switch.log" 2>&1 &
 echo $! > "$RUN_DIR/guest.pid"
-log_msg "Started unprivileged iOS 27 guest (uid=$IOS27_UID pid=$(cat "$RUN_DIR/guest.pid"))"
+log_msg "Started unprivileged iOS 27 guest (uid=$IOS27_UID+inet pid=$(cat "$RUN_DIR/guest.pid"))"
 
 # --- 6. SUPERVISE UNTIL VOLUP+VOLDOWN 3S RETURN OR SESSION TIMEOUT ---
 elapsed=0
